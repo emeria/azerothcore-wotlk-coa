@@ -6,7 +6,9 @@
       "folder": "mod-coa-playerbots",
       "repository": "Corfirean/mod-coa-playerbots",
       "sha": "57300a1cea54dea8cdd8693d95fb937dfd53bb78",
-      "subdir": "module"
+      "subdir": "module",
+      "patch": "patches/coa-playerbots-bot-storage.patch",
+      "patchSha256": "01c454524a774153d3e53dd19ac07e07b7b1c5f7a42ede924ffa5b2c974ea8ba"
     },
     {
       "folder": "mod-coa-content-scaling",

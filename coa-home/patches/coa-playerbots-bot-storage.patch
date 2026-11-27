@@ -1,0 +1,50 @@
+diff --git a/module/src/BotProgression.cpp b/module/src/BotProgression.cpp
+index 57b1fa3b5eb0e08c14b9c1d9f617308a99495b83..ba61a48e79bc5aed5449e669d4f359820b73dd91 100644
+--- a/module/src/BotProgression.cpp
++++ b/module/src/BotProgression.cpp
+@@ -430,9 +430,14 @@ namespace BotProgression
+             return;
+         auto give = [&](uint32 entry)
+         {
+-            if (!entry || bot->GetItemCount(entry) >= count)
++            if (!entry)
+                 return;
+-            bot->StoreNewItemInBestSlots(entry, count - bot->GetItemCount(entry));
++            uint32 const have = bot->GetItemCount(entry);
++            if (have >= count)
++                return;
++            ItemPosCountVec dest;
++            if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, entry, count - have) == EQUIP_ERR_OK)
++                bot->StoreNewItem(dest, entry, true);
+         };
+         give(PickHealingPotion(bot->GetLevel()));
+         if (bot->getPowerType() == POWER_MANA)
+diff --git a/module/src/BotSpawnRandom.cpp b/module/src/BotSpawnRandom.cpp
+index 7701cfa841f0dd8d56319b9d99db775cfda895a1..d836c519c6f5c04a6e445f3c0273cb16370db4e0 100644
+--- a/module/src/BotSpawnRandom.cpp
++++ b/module/src/BotSpawnRandom.cpp
+@@ -1850,8 +1850,8 @@ bool TryEquipBestOf(Player* bot, uint8 slot, std::vector<uint32> const& candidat
+         if (!BotGear::Allowed(bot, tmpl) || !sBotMgr->MatchesGearPreference(bot, itemId))
+             continue;
+ 
+-        uint16 dest = uint16(slot) | (uint16(INVENTORY_SLOT_BAG_0) << 8);
+-        if (bot->CanEquipNewItem(NULL_SLOT, dest, itemId, true) != EQUIP_ERR_OK)
++        uint16 dest = 0;
++        if (bot->CanEquipNewItem(slot, dest, itemId, true) != EQUIP_ERR_OK)
+             continue;
+ 
+         float score = BotAI::ScoreItemForBot(bot, tmpl, role) + BotGear::PowerScore(bot, tmpl) + jitter(itemId);
+@@ -1874,7 +1874,12 @@ bool TryEquipBestOf(Player* bot, uint8 slot, std::vector<uint32> const& candidat
+             else if (!BotGear::PreserveSlot(bot, slot))
+                 return false;
+         }
+-        return bot->StoreNewItemInBestSlots(bestItem, 1);
++        uint16 dest = 0;
++        if (bot->CanEquipNewItem(slot, dest, bestItem, false) != EQUIP_ERR_OK)
++            return false;
++        bot->EquipNewItem(dest, bestItem, true);
++        bot->AutoUnequipOffhandIfNeed();
++        return true;
+     }
+     return false;
+ }
