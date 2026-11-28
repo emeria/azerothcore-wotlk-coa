@@ -395,6 +395,17 @@ inline LevelBand DungeonBandFromFinder(std::uint32_t minLevel, std::uint32_t max
     return { low, high };
 }
 
+/// The level one normal classic dungeon finder entry says its dungeon is authored for, or nullopt for a
+/// placeholder entry (TargetLevel 100 for Wailing Caverns, Gnomeregan and Uldaman) that says nothing. A map
+/// with no other entry keeps no reference, so its creatures follow the viewer inside the band instead of
+/// being shifted down from 60.
+inline std::optional<std::uint8_t> DungeonReferenceFromFinder(std::uint32_t targetLevel)
+{
+    if (targetLevel < 1 || targetLevel > 60)
+        return std::nullopt;
+    return static_cast<std::uint8_t>(targetLevel);
+}
+
 /// One map can be listed by several finder entries (Scarlet Monastery's four wings, Maraudon's three):
 /// its band covers all of them.
 inline LevelBand MergeBands(LevelBand a, LevelBand b)

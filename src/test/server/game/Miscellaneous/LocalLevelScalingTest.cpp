@@ -109,6 +109,15 @@ TEST(LocalLevelScalingTest, FinderPlaceholderLevelsFallBackToTheClassicRange)
     EXPECT_EQ(inverted.High, 59);
 }
 
+TEST(LocalLevelScalingTest, FinderPlaceholderEntriesGiveNoReferenceLevel)
+{
+    EXPECT_FALSE(DungeonReferenceFromFinder(100).has_value());
+    EXPECT_FALSE(DungeonReferenceFromFinder(0).has_value());
+    EXPECT_FALSE(DungeonReferenceFromFinder(61).has_value());
+    EXPECT_EQ(DungeonReferenceFromFinder(15), std::optional<std::uint8_t>(15));
+    EXPECT_EQ(DungeonReferenceFromFinder(60), std::optional<std::uint8_t>(60));
+}
+
 TEST(LocalLevelScalingTest, MapsListedTwiceCoverEveryEntry)
 {
     LevelBand const monastery = MergeBands(DungeonBandFromFinder(18, 59), DungeonBandFromFinder(20, 59));
