@@ -129,3 +129,48 @@ index 0000000000000000000000000000000000000000..c3bf3e270fff436f65fb1ffc46fbff2b
 +ON DUPLICATE KEY UPDATE `history_id` = `mod_pbc_history_owners`.`history_id`;
 +COMMIT;
 +DROP TEMPORARY TABLE `pbc_legacy_messages`;
+diff --git a/mod-pbc.cmake b/mod-pbc.cmake
+index eae963038b3dc310a03ec59e66577a70a20ca68f..b07bcb95ed9341eacd67f7eea273307593b1edd0 100644
+--- a/mod-pbc.cmake
++++ b/mod-pbc.cmake
+@@ -14,7 +14,9 @@ if(TARGET modules)
+     # Use the role API of whichever CoA bot modules are linked into this target.
+     if(TARGET coa AND "mod-playerbots" IN_LIST STATIC_SCRIPT_MODULES
+         AND EXISTS "${CMAKE_SOURCE_DIR}/modules/mod-playerbots/src/Ai/Class/Coa/CoaSpecialization.h")
+-        set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/helpers/pbc_scene_helpers.cpp"
++        set_property(SOURCE
++            "${CMAKE_CURRENT_LIST_DIR}/src/events/pbc_player_scripts.cpp"
++            "${CMAKE_CURRENT_LIST_DIR}/src/helpers/pbc_scene_helpers.cpp"
+             APPEND PROPERTY COMPILE_DEFINITIONS PBC_COA_SQUIDBOTS)
+     endif()
+     if(TARGET coa AND "mod-coa-playerbots" IN_LIST STATIC_SCRIPT_MODULES
+diff --git a/src/events/pbc_player_scripts.cpp b/src/events/pbc_player_scripts.cpp
+index 836ac7fa44c199f750900ccabbd614a67318b8c8..6ff237a44a32d2348638002a515df4bd1b65098c 100644
+--- a/src/events/pbc_player_scripts.cpp
++++ b/src/events/pbc_player_scripts.cpp
+@@ -28,6 +28,11 @@
+ #include "WorldSession.h"
+ #include "GameTime.h"
+ 
++#ifdef PBC_COA_SQUIDBOTS
++#include "CoaLive.h"
++#include "Playerbots.h"
++#endif
++
+ #include <algorithm>
+ #include <ctime>
+ #include <random>
+@@ -69,6 +74,13 @@ static void HandleChatMessage(Player* sender, uint32 type, uint32 lang,
+         if (!PBC_IsBot(whisperTarget))
+             return;
+ 
++#ifdef PBC_COA_SQUIDBOTS
++        // CoA Live answers a real player's whisper to a random bot from what the bot really did; a second, invented
++        // answer from the LLM would contradict it.
++        if (CoaLive::AnswersWhispers(GET_PLAYERBOT_AI(whisperTarget), sender->GetGUID()))
++            return;
++#endif
++
+         PBC_DispatchWhisperEvent(sender, whisperTarget, msg);
+         return;
+     }
