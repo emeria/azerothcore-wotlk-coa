@@ -29,10 +29,8 @@
     },
     {
       "folder": "mod-playerbots",
-      "repository": "Zyth45/mod-playerbots",
-      "sha": "d3bb1f81509addd923bae2e0164b9ca94d485e97",
-      "patch": "patches/squid-coa-validation.patch",
-      "patchSha256": "72c6bf5b10dbf550ee219f14dbf0cdd5a39bfae0d4b14cc229d01a440752d7ea"
+      "repository": "emeria/mod-playerbots",
+      "sha": "e6e3e00caf88a94b8a98b520fbe876b94369ef28"
     },
     {
       "folder": "mod-dungeon-clear",
@@ -46,7 +44,7 @@
       "repository": "deseven/mod-pbc",
       "sha": "b37a442a4c971480d4a96099f58323e400ba4ac8",
       "patch": "patches/mod-pbc-coa-migration.patch",
-      "patchSha256": "8287cb8846080d2c48fbb4f3d8273af4089e13f27264ff76b94e487de15728b8"
+      "patchSha256": "a3b518cd589f2f0477d774fb1fe80f74d0c1d39a4610ae120dcbe40d2e39a06a"
     }
   ]
 }

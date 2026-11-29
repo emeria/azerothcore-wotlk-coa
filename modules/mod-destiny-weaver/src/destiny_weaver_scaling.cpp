@@ -89,6 +89,16 @@ namespace
         return g_scalingAvailable.load(std::memory_order_relaxed);
     }
 
+    /// How far behind a character above a Classic dungeon's target level its creatures rise, or -1 when
+    /// they keep their authored level there. Cached on every config load for the view path.
+    std::atomic<int> g_dungeonLiftOffset{-1};
+
+    Optional<uint8> DungeonLiftOffset()
+    {
+        int const offset = g_dungeonLiftOffset.load(std::memory_order_relaxed);
+        return offset < 0 ? Optional<uint8>() : Optional<uint8>(uint8(offset));
+    }
+
     /// The offset the view sits below the character, read once per config load. The value lives in
     /// `LocalLevelScaling::CreatureOffset`, which is the core's own copy of it, so the fight paths
     /// read an atomic instead of a config file.
@@ -481,7 +491,7 @@ namespace
             level = LocalLevelScaling::ContentScalingActive.load(std::memory_order_relaxed) &&
                 reference != scope->DungeonReferenceLevels.end()
                 ? LocalLevelScaling::ScaleDungeonCreatureLevelForViewer(
-                    own, viewer->GetLevel(), effectiveBand, effectiveReference)
+                    own, viewer->GetLevel(), effectiveBand, effectiveReference, DungeonLiftOffset())
                 : LocalLevelScaling::ScaleDungeonCreatureLevelForViewer(viewer->GetLevel(), band->second);
         }
         else
@@ -1286,6 +1296,9 @@ public:
     {
         uint8 const offset = ScalingOffset();
         LocalLevelScaling::CreatureOffset.store(offset, std::memory_order_relaxed);
+        g_dungeonLiftOffset.store(sConfigMgr->GetOption<bool>("DestinyWeaver.Scaling.DungeonLift", true)
+            ? int(std::min<uint32>(sConfigMgr->GetOption<uint32>("DestinyWeaver.Scaling.DungeonLift.Offset", 2), 60))
+            : -1, std::memory_order_relaxed);
         PublishScope();
 
         // The switches, cached for the fight paths, and the resolvers installed or removed here rather
