@@ -62,7 +62,6 @@ PROCESS_GROUP_FLAG = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x200)
 BREAK_SIGNAL = getattr(signal, 'CTRL_BREAK_EVENT', None)
 RESERVED_CPUS = 4
 GIB = 1024 ** 3
-# An MSVC compile can take 1-2 GiB, so the build runs no more compiles than free memory holds.
 COMPILE_MEMORY = 2 * GIB
 RESERVED_MEMORY = 2 * GIB
 WINDOWS_COMMAND_LIMIT = 32767
@@ -1406,7 +1405,6 @@ def gameplay_concurrency(args, raw, cpu):
 
 
 def build_jobs(args, raw, cpu):
-    # Leave a few logical CPUs free so the desktop stays usable during a build.
     return args.jobs or raw.get('jobs') or max(1, cpu - RESERVED_CPUS)
 
 
