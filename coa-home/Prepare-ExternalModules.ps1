@@ -7,9 +7,16 @@
 # Patches follow Corfirean/coa-server-build scripts/prepare-external-modules.py: the
 # checkout must be at the pinned commit, the patch must match its SHA-256, and a
 # checkout that already has changes must hold exactly that patch.
+#
+# -Stable is for the one permanent build (the primary clone and its build folder): each repo
+# lives in <SrcRoot>\<repo>-stable and is moved to the pinned commit in place. Git then rewrites
+# only the files that differ, so the next build recompiles those and not the whole module, which
+# a new <repo>-<sha8> folder forces on every pin change. Don't use it from a chat's own worktree:
+# two checkouts that need different commits of a module can't share one folder.
 param(
     [string]$Core = (Resolve-Path "$PSScriptRoot\..").Path,
-    [string]$SrcRoot = 'C:\wow-server\coa\src'
+    [string]$SrcRoot = 'C:\wow-server\coa\src',
+    [switch]$Stable
 )
 $ErrorActionPreference = 'Stop'
 
@@ -23,11 +30,26 @@ function Invoke-Git {
 }
 
 $patched = @{}
+$stableSha = @{}
 foreach ($module in $definition.modules) {
     if ($module.repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw "Bad repository: $($module.repository)" }
     if ($module.sha -notmatch '^[a-f0-9]{40}$') { throw "$($module.folder) needs a full commit SHA" }
 
-    $clone = Join-Path $SrcRoot ("{0}-{1}" -f ($module.repository -split '/')[1], $module.sha.Substring(0, 8))
+    $suffix = if ($Stable) { 'stable' } else { $module.sha.Substring(0, 8) }
+    $clone = Join-Path $SrcRoot ("{0}-{1}" -f ($module.repository -split '/')[1], $suffix)
+    if ($Stable) {
+        if ($stableSha.ContainsKey($clone) -and $stableSha[$clone] -ne $module.sha) {
+            throw "$($module.repository) is pinned at two commits; -Stable keeps one folder per repo"
+        }
+        $stableSha[$clone] = $module.sha
+        if ((Test-Path $clone) -and (Invoke-Git -C $clone rev-parse HEAD) -ne $module.sha) {
+            # Drop the applied patch (it is put back below), then move to the new commit in place.
+            Invoke-Git -C $clone reset -q --hard | Out-Null
+            Invoke-Git -C $clone remote set-url origin "https://github.com/$($module.repository).git" | Out-Null
+            Invoke-Git -C $clone fetch -q --depth=1 origin $module.sha | Out-Null
+            Invoke-Git -C $clone checkout -q --detach FETCH_HEAD | Out-Null
+        }
+    }
     if (-not (Test-Path $clone)) {
         New-Item -ItemType Directory -Force $clone | Out-Null
         Invoke-Git -C $clone init -q | Out-Null

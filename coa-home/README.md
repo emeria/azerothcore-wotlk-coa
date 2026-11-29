@@ -4,14 +4,15 @@ Build files for the `home` branch: the server that runs at home, built from this
 
 - `external-modules.json`: the modules that live in other repos, each pinned to a commit. The pins match what the live server runs (CoA Server Manager update 0.261125.124).
 - `patches/`: CoA patches for two of those modules (dungeon-clear, mod-pbc), from Corfirean/coa-server-build. The dungeon-clear one is unchanged. The mod-pbc one adds one home change: the LLM doesn't answer a real player's whisper to a random bot while CoA Live answers it (coa-home-server#37). SQUID (mod-playerbots) is pinned to our fork emeria/mod-playerbots, branch `home`, which holds its CoA patch as a commit along with our fixes. `external-modules.json` holds their SHA-256. The repo's `.gitignore` ignores `*.patch`, so add new ones with `git add -f`.
-- `Prepare-ExternalModules.ps1`: fetches each pinned repo into `C:\wow-server\coa\src\<repo>-<sha8>`, applies its patch, and joins it into `modules\` with a junction.
-- `Configure-HomeBuild.ps1`: configures a Release build with the flags from `.github/workflows/coa-bots-build.yml`.
+- `Prepare-ExternalModules.ps1`: fetches each pinned repo into `C:\wow-server\coa\src\<repo>-<sha8>`, applies its patch, and joins it into `modules\` with a junction. With `-Stable` (the permanent build only) each repo lives in `<repo>-stable` and is moved to the pinned commit in place, so a pin change recompiles only the files that differ.
+- `Configure-HomeBuild.ps1`: configures a build with the flags from `.github/workflows/coa-bots-build.yml`, using the Ninja Multi-Config generator (`-Generator 'Visual Studio 17 2022'` for the old setup).
+- `VsEnv.ps1`: loads the Visual Studio compiler environment and finds `ninja.exe` for the two scripts above and below.
 - `Build-Home.ps1`: builds it. While worldserver is running it builds at below-normal priority with half the cores (`-Jobs` sets the cap), so the live world keeps its tick rate; with the server stopped it builds at full speed. `-FullSpeed` skips the cap, `-DryRun` prints the command.
 
 ## Build
 
 ```powershell
-pwsh -NoProfile -File coa-home\Prepare-ExternalModules.ps1
+pwsh -NoProfile -File coa-home\Prepare-ExternalModules.ps1 -Stable
 pwsh -NoProfile -File coa-home\Configure-HomeBuild.ps1 -Build C:\wow-server\coa\build
 pwsh -NoProfile -File coa-home\Build-Home.ps1 -Build C:\wow-server\coa\build
 ```
@@ -20,10 +21,20 @@ Don't run `cmake --build` directly on the server PC while the server is up. It s
 
 Output: `C:\wow-server\coa\build\bin\Release\worldserver.exe` and `authserver.exe`.
 
-Needs Visual Studio Build Tools 2022, CMake, Boost 1.87 (`C:\local\boost_1_87_0`), OpenSSL 3 (`C:\Program Files\OpenSSL-Win64`) and the MySQL 8.4 client (`C:\tools\mysql\current`).
+Needs Visual Studio Build Tools 2022 with the "C++ CMake tools for Windows" component (it ships `ninja.exe`; a `ninja.exe` on the path works too), CMake, Boost 1.87 (`C:\local\boost_1_87_0`), OpenSSL 3 (`C:\Program Files\OpenSSL-Win64`) and the MySQL 8.4 client (`C:\tools\mysql\current`).
+
+That is the permanent build: the primary clone, built in `C:\wow-server\coa\build`. It is the build that goes to the test realm and to live, and it only recompiles what changed since the last one. A chat's own worktree runs the prepare script without `-Stable` and configures its own build folder, which is a full build every time.
+
+### The switch to Ninja (2026-11-29)
+
+Builds up to and including `a978a91b90` (live since 2026-11-29 12:59) were made with the Visual Studio generator (MSBuild) and per-commit module folders; a pin change to SQUID recompiled the whole module, about 40 minutes. From the next build of the permanent folder on, the generator is Ninja Multi-Config and the modules are in `-stable` folders.
+
+A build folder keeps the generator it was configured with. To move one over, delete it and configure again; that build is a full one, and the ones after it are incremental. `--config Release` and the `bin\Release` output folder are unchanged.
+
+First Ninja build of the permanent folder: not made yet. Record its commit and time here.
 
 ## Moving a pin
 
-Change the `sha` in `external-modules.json` and run the prepare script again. It fetches the new commit into a new folder and moves the junction. If a patch no longer applies, take the new one from coa-server-build and update `patchSha256`.
+Change the `sha` in `external-modules.json` and run the prepare script again. It fetches the new commit into a new folder and moves the junction, or with `-Stable` moves the stable folder to it in place. If a patch no longer applies, take the new one from coa-server-build and update `patchSha256`.
 
 mod-coa-playerbots (CoA Companions) and mod-playerbots (SQUID) are both compiled in. Only one may be enabled at run time; the Manager refuses to start the server with both on.
