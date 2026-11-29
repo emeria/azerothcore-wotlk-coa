@@ -51,7 +51,7 @@ Keep secrets out of this file: credentials stay in the worldserver config or the
 | `datamine_directory` | none |
 | `mysql_server_bin` | none; a MySQL `bin` directory holding both `mysql` and `mysqld`, for `--mysql-bin` |
 | `client_lab` | none; the client lab harness is unavailable. A lab descriptor (`state/lab.json`), for `--client-lab` |
-| `jobs` | the CPU count |
+| `jobs` | `max(1, cpu - 4)` |
 | `gameplay_jobs` | `max(1, min(4, cpu // 3))`; used only with `--gameplay-clock real` |
 | `gameplay_db_workers` | `16` (1-32); character database workers, used only with the simulated clock |
 | `gameplay_copy_workers` | `min(8, cpu)` (1-32); MySQL connections per schema copy and (up to 8) world checksum |
@@ -145,11 +145,11 @@ Stages run in this order. Each reports `passed`, `failed`, `unavailable` (a prer
 
 1. `source`: `tools/check_source.py`, which covers SQL boundaries, comments in CoA-owned code, loader
    registrations and the tooling test suites. See [Source comparison base](#source-comparison-base). Its
-   commands run concurrently (`--jobs N`, default the CPU count; each command isolates its own temp directories
+   commands run concurrently (`--jobs N`, default as below; each command isolates its own temp directories
    and mocked tools, so none of them share state); the stage's wall time is close to its single slowest command.
 2. `build`: configures a build directory as described for `cmake_args`, reconfigures one that has
    `BUILD_TESTING` off with `-DBUILD_TESTING=ON`, then runs `cmake --build <build> --parallel <jobs>` (with
-   `--config` for a multi-config generator). The directory holding `mysql_config` is put first on `PATH`.
+   `jobs` capped by free memory, and `--config` for a multi-config generator). The directory holding `mysql_config` is put first on `PATH`.
 3. `unit`: `ctest --test-dir <build> --output-on-failure --parallel <jobs> --no-tests=error` (with `-C` for a
    multi-config generator). Blocked when the build failed; `unavailable` without a configured test build.
 4. `harness`: every `apps/coa-tests/*/run.py` and every `test_*.py` outside the `tools/check_source.py` suites
@@ -206,7 +206,10 @@ disable the others, so pair it with `--stages`; a filter for a stage that is not
   [Gameplay queue mode](#gameplay-queue-mode) and [Character database](#character-database).
 
 Companion scenarios required by a registered numerical check are added to any gameplay selection. All selected
-definitions are validated before a server starts. `--jobs N` sets build, unit and harness parallelism;
+definitions are validated before a server starts. `--jobs N` sets build, unit and harness parallelism (default
+the `jobs` setting, else four fewer than the CPU count, at least 1). The build's `--parallel` is also capped
+by the physical memory free when it starts: 2 GiB per compile after keeping 2 GiB free, at least 1, because one
+MSVC compile can take 1-2 GiB;
 `--gameplay-jobs N` sets the number of gameplay worldservers: 1 by default on the simulated clock
 ([several simulated servers](#several-simulated-servers)), `gameplay_jobs` on the real clock. When the gameplay
 stage is selected, a `--gameplay-lanes` or `--gameplay-db-workers` above 1 is rejected with the real clock; the

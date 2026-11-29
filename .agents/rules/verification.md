@@ -27,8 +27,10 @@
   `.agents/` or plan changes need no gameplay rerun; a narrow fix reruns its scenarios and those sharing the
   touched spell, aura or stat path; a shared core file (`Unit.cpp`, `StatSystem.cpp`, `SpellMgr`, …) reruns the
   affected suite.
-- Leave `--jobs` unset: the default is the CPU count, and fewer jobs only slow the build (a measured replay of
-  1,416 compiles took 700 s at `--jobs 6` against 549 s at 10 or 14).
+- Leave `--jobs` unset: the default is the CPU count minus 4 (at least 1), which keeps the desktop usable, and
+  going much lower only slows the build (a measured replay of 1,416 compiles took 700 s at `--jobs 6` against
+  549 s at 10 or 14). The build also runs no more compiles than free memory holds (2 GiB each, 2 GiB kept
+  free), whatever `--jobs` says.
 - The `codestyle-cpp.py`/`codestyle-sql.py --files` linters are separate; still run them on changed C++ and SQL.
 - Report the final `VERIFY ALL: PASSED|FAILED|INCOMPLETE` line with its `report.json`, the stages that ran,
   unavailable or blocked scope with reasons, and any `batch_sensitive` scenarios. Only `PASSED` is a pass, and

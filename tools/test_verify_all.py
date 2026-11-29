@@ -224,6 +224,12 @@ class SettingsTests(WorkspaceTest):
 
 
 class BuildTests(WorkspaceTest):
+    def setUp(self):
+        super().setUp()
+        memory = patch.object(verify_all, 'available_memory', return_value=None)
+        memory.start()
+        self.addCleanup(memory.stop)
+
     def record_commands(self, workspace, testing_after_configure='ON'):
         calls = []
 
@@ -1036,6 +1042,30 @@ class GameplayTests(WorkspaceTest):
         self.assertIsNone(verify_all.parser().parse_args([]).gameplay_jobs)
         requested = verify_all.parser().parse_args([])
         self.assertEqual(verify_all.gameplay_concurrency(requested, {'gameplay_jobs': 3}, 32)[0], 1)
+
+    def test_build_jobs_leave_four_cpus_free_unless_overridden(self):
+        default = verify_all.parser().parse_args([])
+        self.assertEqual([verify_all.build_jobs(default, {}, cpu) for cpu in (16, 5, 4, 1)], [12, 1, 1, 1])
+        self.assertEqual(verify_all.build_jobs(default, {'jobs': 16}, 16), 16)
+        explicit = verify_all.parser().parse_args(['--jobs', '16'])
+        self.assertEqual(verify_all.build_jobs(explicit, {'jobs': 2}, 16), 16)
+
+    def test_compile_jobs_fit_in_free_memory(self):
+        gib = verify_all.GIB
+        self.assertEqual(verify_all.compile_jobs(12, None), 12)
+        self.assertEqual(verify_all.compile_jobs(12, 64 * gib), 12)
+        self.assertEqual(verify_all.compile_jobs(12, 18 * gib), 8)
+        self.assertEqual(verify_all.compile_jobs(12, 3 * gib), 1)
+        self.assertEqual(verify_all.compile_jobs(12, gib), 1)
+
+    def test_build_parallelism_is_capped_by_free_memory(self):
+        context = SimpleNamespace(jobs=12, settings={'build_directory': Path('build')}, raw={})
+        with patch.object(verify_all, 'configuration_arguments', return_value=[]),                 patch.object(verify_all, 'available_memory', return_value=10 * verify_all.GIB):
+            self.assertEqual(verify_all.compile_command(context, 'cmake')[-2:], ['--parallel', '4'])
+
+    def test_available_memory_is_positive_or_unknown(self):
+        memory = verify_all.available_memory()
+        self.assertTrue(memory is None or memory > 0)
 
     def test_windows_selections_beyond_the_command_line_limit_are_rejected(self):
         workspace = self.workspace()
