@@ -129,3 +129,17 @@ Use an isolated integration branch and pass exact SHAs to GitHub Actions. A requ
 use `publish_candidate=false`; preserve the successful build run, source lock, snapshot, artifacts and actual test
 coverage for the next agent. Publishing a GitHub release or changing stable requires the owner's separate command
 for that candidate. Do not advance the production branch while an automatic release could publish unapproved work.
+
+## Home server builds (branch `home`)
+
+`home` is the emeria home server's branch, built on the server PC itself. The owner's rule since 2026-11-29
+(emeria/coa-home-server#110), full text in that repo's `AGENTS.md`, section "Core builds: merge, don't build":
+
+- **A chat never builds the core on the server PC**: no `cmake --build`, no `coa-home\Build-Home.ps1`, no configure,
+  in any worktree. The check to run yourself is `python -B tools/check_repository.py`.
+- **Work is finished when its PR is merged to `home`** once CI passes (a module fork PR first, then the pin PR in
+  `coa-home/external-modules.json`). Rebase on `home` first.
+- **The PR body has a `Test:` line** saying what the owner should try in game, and names its issue
+  (`Refs emeria/coa-home-server#N`).
+- **One batch build** then compiles everything merged since the last one, in the permanent Ninja folder
+  (`coa-home/README.md`), and puts it on Emeria Test Realm. Live follows on the owner's go, once per batch.
