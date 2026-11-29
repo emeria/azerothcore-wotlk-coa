@@ -411,11 +411,17 @@ inline std::uint8_t ScaleDungeonCreatureLevelForViewer(std::uint8_t playerLevel,
     return std::clamp(playerLevel, band.Low, band.High);
 }
 
+/// The same dungeon with authored level differences kept: every creature shifts by the distance between
+/// the viewer and the finder's target level. Below the target the shift is always applied. Above it the
+/// creatures keep their authored level unless `liftOffset` is given: then they rise with the viewer too,
+/// `liftOffset` levels behind, so a level 30 viewer of a dungeon targeted at 15 meets a level 17 creature
+/// at 30 with an offset of 2.
 inline std::uint8_t ScaleDungeonCreatureLevelForViewer(std::uint8_t creatureLevel, std::uint8_t playerLevel,
-    LevelBand band, std::uint8_t referenceLevel)
+    LevelBand band, std::uint8_t referenceLevel, std::optional<std::uint8_t> liftOffset = std::nullopt)
 {
     int const viewerLevel = std::clamp(playerLevel, band.Low, std::max(band.High, referenceLevel));
-    int const shift = std::min(0, viewerLevel - int(referenceLevel));
+    int const distance = viewerLevel - int(referenceLevel);
+    int const shift = distance > 0 ? (liftOffset ? std::max(0, distance - int(*liftOffset)) : 0) : distance;
     return static_cast<std::uint8_t>(std::clamp(int(creatureLevel) + shift, 1, 255));
 }
 

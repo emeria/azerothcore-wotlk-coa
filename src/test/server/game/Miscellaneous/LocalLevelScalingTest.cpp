@@ -73,6 +73,27 @@ TEST(LocalLevelScalingTest, ClassicDungeonMixedLevelsRetainCreatureDifferences)
     EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(46, 35, { 20, 59 }, 45), 36);
 }
 
+TEST(LocalLevelScalingTest, ClassicDungeonLiftsAboveTheReferenceLevelWhenAsked)
+{
+    LevelBand const deadmines{ 15, 59 };
+    // Without a lift offset a character above the target level keeps the authored creatures.
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 30, deadmines, 15), 17);
+    // With one, trash and boss rise by the same amount, the offset behind the character.
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 30, deadmines, 15, 2), 30);
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(21, 30, deadmines, 15, 2), 34);
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 30, deadmines, 15, 0), 32);
+    // Inside the offset nothing moves, and the lift never lowers a creature.
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 15, deadmines, 15, 2), 17);
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 16, deadmines, 15, 2), 17);
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 18, deadmines, 15, 2), 18);
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 30, deadmines, 15, 60), 17);
+    // The band still holds the character: 70 counts as 59.
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(17, 70, deadmines, 15, 2), 59);
+    // Below the target level the shift down is the same with or without a lift.
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(46, 35, { 20, 59 }, 45, 2), 36);
+    EXPECT_EQ(ScaleDungeonCreatureLevelForViewer(58, 60, { 45, 59 }, 60, 2), 58);
+}
+
 TEST(LocalLevelScalingTest, FinderPlaceholderLevelsFallBackToTheClassicRange)
 {
     LevelBand const wailing = DungeonBandFromFinder(100, 100);
