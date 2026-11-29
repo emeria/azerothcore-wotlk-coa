@@ -136,10 +136,13 @@ for that candidate. Do not advance the production branch while an automatic rele
 (emeria/coa-home-server#110), full text in that repo's `AGENTS.md`, section "Core builds: merge, don't build":
 
 - **A chat never builds the core on the server PC**: no `cmake --build`, no `coa-home\Build-Home.ps1`, no configure,
-  in any worktree. The check to run yourself is `python -B tools/check_repository.py`.
+  in any worktree. The check to run yourself is `python -B tools/check_repository.py`. `Build-Home.ps1` holds a
+  machine-wide lock and refuses to run outside the build queue; `-Manual` is for a build the owner asked for.
 - **Work is finished when its PR is merged to `home`** once CI passes (a module fork PR first, then the pin PR in
   `coa-home/external-modules.json`). Rebase on `home` first.
 - **The PR body has a `Test:` line** saying what the owner should try in game, and names its issue
-  (`Refs emeria/coa-home-server#N`).
+  (`Refs emeria/coa-home-server#N`). A step live needs by hand (a setting to choose, module SQL) goes on a line
+  starting `Config:`. The build queue copies both lines to the issue.
 - **One batch build** then compiles everything merged since the last one, in the permanent Ninja folder
-  (`coa-home/README.md`), and puts it on Emeria Test Realm. Live follows on the owner's go, once per batch.
+  (`coa-home/README.md`), and puts it on Emeria Test Realm. The build queue in emeria/coa-home-server (`queue\`)
+  does this 20 minutes after the last merge. Live follows on the owner's go, once per batch.

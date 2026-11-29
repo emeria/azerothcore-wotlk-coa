@@ -7,15 +7,27 @@ Build files for the `home` branch: the server that runs at home, built from this
 - `Prepare-ExternalModules.ps1`: fetches each pinned repo into `C:\wow-server\coa\src\<repo>-<sha8>`, applies its patch, and joins it into `modules\` with a junction. With `-Stable` (the permanent build only) each repo lives in `<repo>-stable` and is moved to the pinned commit in place, so a pin change recompiles only the files that differ.
 - `Configure-HomeBuild.ps1`: configures a build with the flags from `.github/workflows/coa-bots-build.yml`, using the Ninja Multi-Config generator (`-Generator 'Visual Studio 17 2022'` for the old setup).
 - `VsEnv.ps1`: loads the Visual Studio compiler environment and finds `ninja.exe` for the two scripts above and below.
-- `Build-Home.ps1`: builds it. While worldserver is running it builds at below-normal priority with half the cores (`-Jobs` sets the cap), so the live world keeps its tick rate; with the server stopped it builds at full speed. `-FullSpeed` skips the cap, `-DryRun` prints the command.
+- `Build-Home.ps1`: builds it. While worldserver is running it builds at below-normal priority with half the cores (`-Jobs` sets the cap), so the live world keeps its tick rate; with the server stopped it builds at full speed. `-FullSpeed` skips the cap, `-DryRun` prints the command. It builds only for the build queue or with `-Manual` (see "One build at a time").
 
 ## Build
 
 ```powershell
 pwsh -NoProfile -File coa-home\Prepare-ExternalModules.ps1 -Stable
 pwsh -NoProfile -File coa-home\Configure-HomeBuild.ps1 -Build C:\wow-server\coa\build
-pwsh -NoProfile -File coa-home\Build-Home.ps1 -Build C:\wow-server\coa\build
+pwsh -NoProfile -File coa-home\Build-Home.ps1 -Build C:\wow-server\coa\build -Manual
 ```
+
+### One build at a time
+
+Builds are started by the build queue in emeria/coa-home-server (`queue\README.md` there): 20 minutes after the last merge to `home` it builds the batch here, puts it on Emeria Test Realm and tells each issue what to test. A chat merges and doesn't build (coa-home-server#110).
+
+`Build-Home.ps1` enforces that with a lock file for the whole PC, `C:\wow-server\coa\build.lock`, which records who holds it:
+
+- Started by the queue, which holds the lock, it builds.
+- Started while anything else holds the lock, it refuses and names the holder (exit code 3).
+- Started with no lock held, it refuses unless `-Manual` is passed; then it takes the lock for the length of the build. Use `-Manual` only when the owner asked for that build.
+
+A lock whose process has ended is dropped. `-DryRun` needs no lock.
 
 Don't run `cmake --build` directly on the server PC while the server is up. It starts a compiler on every core and the world lags (coa-home-server#46).
 
