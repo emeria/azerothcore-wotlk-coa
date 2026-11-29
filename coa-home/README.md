@@ -31,7 +31,7 @@ Builds up to and including `a978a91b90` (live since 2026-11-29 12:59) were made 
 
 A build folder keeps the generator it was configured with. To move one over, delete it and configure again; that build is a full one, and the ones after it are incremental. `--config Release` and the `bin\Release` output folder are unchanged.
 
-First Ninja build of the permanent folder: not made yet. Record its commit and time here.
+First Ninja build of the permanent folder: `45613f75f7b6`, built 2026-11-29 15:01 to 16:01 (a full build: about 50 minutes throttled beside the live server for the first 2,500 of 3,325 steps, then 9.9 minutes at full speed with the server stopped). It ran on Emeria Test Realm first and went live at 16:28 the same day. The Visual Studio build folder it replaced is kept as `C:\wow-server\coa\build-vs-20261129` until the owner says it can go.
 
 ## Moving a pin
 
