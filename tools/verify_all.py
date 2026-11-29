@@ -60,6 +60,11 @@ DEFAULT_CONFIGURATION = 'RelWithDebInfo'
 WINDOWS = os.name == 'nt'
 PROCESS_GROUP_FLAG = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x200)
 BREAK_SIGNAL = getattr(signal, 'CTRL_BREAK_EVENT', None)
+RESERVED_CPUS = 4
+GIB = 1024 ** 3
+# An MSVC compile can take 1-2 GiB, so the build runs no more compiles than free memory holds.
+COMPILE_MEMORY = 2 * GIB
+RESERVED_MEMORY = 2 * GIB
 WINDOWS_COMMAND_LIMIT = 32767
 COMMAND_MARGIN = 1024
 HARNESS_TIMEOUT = 900
@@ -554,9 +559,35 @@ def configuration_arguments(context, flag):
     return [flag, configuration] if configuration else []
 
 
+def available_memory():
+    if WINDOWS:
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong),
+                        *((name, ctypes.c_ulonglong) for name in (
+                            'total_physical', 'available_physical', 'total_page_file', 'available_page_file',
+                            'total_virtual', 'available_virtual', 'available_extended_virtual'))]
+
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(MemoryStatus)
+        return status.available_physical if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+    try:
+        return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_AVPHYS_PAGES')
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def compile_jobs(jobs, memory):
+    if memory is None:
+        return jobs
+    return max(1, min(jobs, (memory - RESERVED_MEMORY) // COMPILE_MEMORY))
+
+
 def compile_command(context, cmake):
     return [str(cmake), '--build', str(context.settings['build_directory']),
-            *configuration_arguments(context, '--config'), '--parallel', str(context.jobs)]
+            *configuration_arguments(context, '--config'), '--parallel',
+            str(compile_jobs(context.jobs, available_memory()))]
 
 
 def planned_build_steps(context, cmake):
@@ -1374,6 +1405,11 @@ def gameplay_concurrency(args, raw, cpu):
     return args.gameplay_jobs or raw.get('gameplay_jobs') or max(1, min(4, cpu // 3)), 1
 
 
+def build_jobs(args, raw, cpu):
+    # Leave a few logical CPUs free so the desktop stays usable during a build.
+    return args.jobs or raw.get('jobs') or max(1, cpu - RESERVED_CPUS)
+
+
 def gameplay_db_workers(args, raw):
     if args.gameplay_clock == SIMULATED_CLOCK:
         return args.gameplay_db_workers or raw.get('gameplay_db_workers') or DEFAULT_GAMEPLAY_DB_WORKERS
@@ -1391,7 +1427,7 @@ def prepare(args, root, environment):
     settings = resolve_settings(raw, root, environment)
     check_configured_directories(raw, settings)
     cpu = os.cpu_count() or 1
-    jobs = args.jobs or raw.get('jobs') or cpu
+    jobs = build_jobs(args, raw, cpu)
     gameplay_jobs, gameplay_lanes = gameplay_concurrency(args, raw, cpu)
     requested = args.output.resolve() if args.output else None
     output = requested or default_output(root)
