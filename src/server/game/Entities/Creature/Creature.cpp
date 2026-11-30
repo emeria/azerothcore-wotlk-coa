@@ -3467,28 +3467,27 @@ uint8 Creature::getLevelForTarget(WorldObject const* target) const
         if (uint8 const top = AscensionBattlegroundCombat::SharedTopLevel(this, target->ToUnit()))
             return top;
 
+    Player const* viewer = nullptr;
     if (target)
         if (Unit const* opponent = target->ToUnit())
-            if (Player const* viewer = opponent->GetCharmerOrOwnerPlayerOrPlayerItself())
-                if (LocalLevelScaling::PersonalInstanceScalingFor(FindMap(), viewer))
-                    if (uint8 const view = LocalLevelScaling::ViewLevelFor(viewer, this))
-                        return view;
+            viewer = opponent->GetCharmerOrOwnerPlayerOrPlayerItself();
 
-    if (!isWorldBoss() || !target || !target->ToUnit())
-    {
-        // A character with open-world scaling on fights *their* version of this creature, and the
-        // whole core asks this function for the level a fight is rolled at. Answering with the
-        // level they are shown is what keeps one definition of that version: spell hit and
-        // resistance tables, weapon and defence skill, the glancing and crushing tables, detection,
-        // aggro radius and kill experience all follow from here.
-        if (target)
-            if (Unit const* opponent = target->ToUnit())
-                if (Player const* viewer = opponent->GetCharmerOrOwnerPlayerOrPlayerItself())
-                    if (uint8 const view = LocalLevelScaling::ViewLevelFor(viewer, this))
-                        return view;
+    // A character with a version of their own of this creature fights that version, and the whole
+    // core asks this function for the level a fight is rolled at. Answering with the level they
+    // are shown is what keeps one definition of that version: spell hit and resistance tables,
+    // weapon and defence skill, the glancing and crushing tables, detection, aggro radius and kill
+    // experience all follow from here. A boss-flagged creature has a version only where the owner
+    // of the views gives it one (a personal instance, a Dungeon Finder group's scaled dungeon).
+    if (viewer)
+        if (uint8 const view = LocalLevelScaling::ViewLevelFor(viewer, this))
+            return view;
 
+    // The boss flag asks for the raid table: the fight is rolled WorldBossLevelDiff levels above
+    // the character. A Dungeon Finder group in its scaled five-player dungeon never gets it, also
+    // when the boss already stands at the group's level and so has no version of its own.
+    if (!isWorldBoss() || !target || !target->ToUnit() ||
+        (viewer && viewer->FindMap() == FindMap() && LocalLevelScaling::InScaledDungeon(viewer)))
         return Unit::getLevelForTarget(target);
-    }
 
     uint16 level = target->ToUnit()->GetLevel() + sWorld->getIntConfig(CONFIG_WORLD_BOSS_LEVEL_DIFF);
     if (level < 1)

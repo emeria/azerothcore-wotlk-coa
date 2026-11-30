@@ -353,7 +353,9 @@ namespace
     /// totem, a charmed unit - must never be re-levelled, and neither must a trigger, a critter or a
     /// non-combat pet, which are scenery with a health bar. A guardian or totem of a creature (a Dark Iron
     /// Land Mine, a boss's totem) stands at its owner's real level and is fought like its owner, so it
-    /// scales like any other creature. A world boss is authored for a raid at its level. A creature that
+    /// scales like any other creature. A boss-flagged creature in the open world is authored for a raid at
+    /// its level and keeps it; in a scaled dungeon it is a five-player boss and scales with the rest
+    /// (CoA's own dungeons flag their bosses, stock five-player bosses are not flagged). A creature that
     /// serves (any npcflag but gossip) is decided per character in `ViewableBy`. Both flags are read from
     /// the creature's spawn and template rather than from its live flags, which scripts toggle during
     /// events: a client caches the level it was told, so the view must not appear and vanish with them.
@@ -391,7 +393,7 @@ namespace
             return false;
 
         if (creature->IsPet() || creature->IsTrigger() || creature->IsCritter() ||
-            (creature->isWorldBoss() && !personalInstance) ||
+            (creature->isWorldBoss() && !personalInstance && !map->IsDungeon()) ||
             creature->GetCreatureType() == CREATURE_TYPE_NON_COMBAT_PET || creature->IsControlledByPlayer() ||
             creature->GetCharmerOrOwnerPlayerOrPlayerItself())
             return false;
