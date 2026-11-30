@@ -99,11 +99,19 @@ Scaled dungeon finder entries:
 - any entry `DestinyWeaver.Scaling.DungeonBands` gives a band
 
 A creature on a scaled map still keeps its authored level when it is a pet, guardian, totem, trigger,
-critter, non-combat pet, world boss, has an owner or charmer, has `unit_class` 0, serves (any
+critter, non-combat pet, open-world boss, has an owner or charmer, has `unit_class` 0, serves (any
 `npcflag`), or carries `NON_ATTACKABLE`, `NOT_SELECTABLE` or `IMMUNE_TO_PC`. The last two are read
 from its spawn and template (`ObjectMgr::ChooseCreatureFlags`), not from live flags that scripts
 toggle, so a view does not appear and vanish during an event. A friendly creature keeps its level for
 that viewer.
+
+A boss is a creature with the boss-mob type flag (`type_flags & 4`, `Creature::isWorldBoss`). In the
+open world it keeps its level. In a scaled dungeon it scales like the trash: CoA's own dungeons flag
+their bosses (Muzah and Drak'math in Road to De Other Side), stock five-player bosses carry no flag.
+For a Dungeon Finder group in its scaled dungeon, `Creature::getLevelForTarget` also skips the raid
+table (the character's level plus `WorldBossLevelDiff`) for such a boss: the fight is rolled at the
+view level, or at the authored level when the boss already stands there. A party that walked in keeps
+the authored boss and the raid table.
 
 Every creature a view can exist for carries `UNIT_DYNAMIC_FLAGS` bit `0x100` on the object, which
 puts the field in every create block. `OnPatchValuesUpdate` leaves the bit set for a recipient who is
