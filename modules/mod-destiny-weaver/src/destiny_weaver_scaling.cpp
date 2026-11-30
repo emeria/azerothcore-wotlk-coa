@@ -224,12 +224,14 @@ namespace
                 itr->second = LocalLevelScaling::MergeBands(itr->second, band);
             if (dungeon->ExpansionLevel == 0 && dungeon->Difficulty == 0)
             {
-                uint8 const reference = dungeon->TargetLevel >= 1 && dungeon->TargetLevel <= 60
-                    ? static_cast<uint8>(dungeon->TargetLevel) : 60;
-                auto [referenceItr, referenceInserted] =
-                    scope->DungeonReferenceLevels.try_emplace(dungeon->MapID, reference);
-                if (!referenceInserted)
-                    referenceItr->second = std::max(referenceItr->second, reference);
+                if (std::optional<uint8> const reference =
+                        LocalLevelScaling::DungeonReferenceFromFinder(dungeon->TargetLevel))
+                {
+                    auto [referenceItr, referenceInserted] =
+                        scope->DungeonReferenceLevels.try_emplace(dungeon->MapID, *reference);
+                    if (!referenceInserted)
+                        referenceItr->second = std::max(referenceItr->second, *reference);
+                }
             }
         }
 
