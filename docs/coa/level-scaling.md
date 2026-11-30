@@ -71,6 +71,10 @@ return clamp(creatureLevel + shift, 1, 255)
 15 and creatures of 17 to 21: a level 30 character meets them at 30 to 34 with the defaults, and at
 17 to 21 with the lift off.
 
+An entry whose `TargetLevel` is outside 1-60 gives no reference (`DungeonReferenceFromFinder`). Wailing
+Caverns, Gnomeregan and Uldaman have only such entries (`TargetLevel` 100), so their creatures stand at
+the viewer's level inside the band, as with `mod-coa-content-scaling` off.
+
 A scaled dungeon scales only for a Dungeon Finder group inside the dungeon it was assigned, as on
 Ascension (#11184). Every member of that group sees their own version, whatever their own choice or their
 leader's: a level-60 leader with the switch off would otherwise hold a level-20 finder party to
