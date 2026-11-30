@@ -36,6 +36,7 @@ enum GuildHook
     GUILDHOOK_ON_EVENT,
     GUILDHOOK_ON_BANK_EVENT,
     GUILDHOOK_CAN_GUILD_SEND_BANK_LIST,
+    GUILDHOOK_CAN_GUILD_INVITE_MEMBER,
     GUILDHOOK_END
 };
 
@@ -79,6 +80,10 @@ public:
     virtual void OnBankEvent(Guild* /*guild*/, uint8 /*eventType*/, uint8 /*tabId*/, ObjectGuid::LowType /*playerGuid*/, uint32 /*itemOrMoney*/, uint16 /*itemStackCount*/, uint8 /*destTabId*/) { }
 
     [[nodiscard]] virtual bool CanGuildSendBankList(Guild const* /*guild*/, WorldSession* /*session*/, uint8 /*tabId*/, bool /*sendAllSlots*/) { return true; }
+
+    // Called before a guild invitation is sent, after the core's own checks. A script that returns false stops
+    // the invitation and tells the inviter why: the core sends nothing.
+    [[nodiscard]] virtual bool CanGuildInviteMember(Guild const* /*guild*/, Player* /*inviter*/, Player* /*invitee*/) { return true; }
 };
 
 #endif

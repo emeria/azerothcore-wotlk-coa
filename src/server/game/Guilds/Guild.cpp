@@ -1530,6 +1530,9 @@ void Guild::HandleInviteMember(WorldSession* session, std::string const& name)
         SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_PERMISSIONS);
         return;
     }
+    // A script may refuse the invitation (a guild limited to some races); it tells the inviter why
+    if (!sScriptMgr->CanGuildInviteMember(this, player, pInvitee))
+        return;
 
     SendCommandResult(session, GUILD_COMMAND_INVITE, ERR_GUILD_COMMAND_SUCCESS, name);
 
