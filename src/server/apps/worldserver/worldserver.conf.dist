@@ -3722,6 +3722,17 @@ LFG.KickPreventionTimer = 900
 DungeonAccessRequirements.LFGLevelDBCOverride = 0
 
 #
+#    DungeonFinder.NoUpperLevel
+#
+#        Description: A character above a dungeon's level range can still queue for that dungeon by name
+#                     in the Dungeon Finder. The lower bound stays, and so do the bounds of raids and of
+#                     the random dungeon queues.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled, a dungeon is locked above its level range)
+
+DungeonFinder.NoUpperLevel = 1
+
+#
 #    DungeonFinder.CastDeserter
 #
 #        Description: Cast Deserter to player who leave a dungeon prematurely

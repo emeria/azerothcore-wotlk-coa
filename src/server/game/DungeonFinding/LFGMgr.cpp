@@ -20,6 +20,7 @@
 #include "Chat.h"
 #include "CharacterCache.h"
 #include "Common.h"
+#include "Config.h"
 #include "DBCStores.h"
 #include "DisableMgr.h"
 #include "GameEventMgr.h"
@@ -502,6 +503,10 @@ namespace lfg
 
         float avgItemLevel = player->GetAverageItemLevelForDF();
 
+        // A character above a dungeon's level range can still queue for it by name (coa-home-server#141).
+        // Raids and the random queues keep their upper bound.
+        bool const noUpperLevel = sConfigMgr->GetOption<bool>("DungeonFinder.NoUpperLevel", true, false);
+
         for (LfgDungeonSet::const_iterator it = dungeons.begin(); it != dungeons.end(); ++it)
         {
             LFGDungeonData const* dungeon = GetLFGDungeon(*it);
@@ -515,6 +520,8 @@ namespace lfg
             sScriptMgr->OnResolveDungeonAccessLevels(player, dungeon->map,
                 Difficulty(dungeon->difficulty), minLevel, maxLevel);
 
+            bool const openAbove = noUpperLevel && (dungeon->type == LFG_TYPE_DUNGEON || dungeon->type == LFG_TYPE_HEROIC);
+
             uint32 lockData = 0;
 
             if (!player->GetSession()->HasPermission(rbac::RBAC_PERM_JOIN_DUNGEON_FINDER))
@@ -527,7 +534,7 @@ namespace lfg
                 lockData = LFG_LOCKSTATUS_RAID_LOCKED;
             else if (minLevel > level)
                 lockData = LFG_LOCKSTATUS_TOO_LOW_LEVEL;
-            else if ((maxLevel > 0 || !dbcOverride) && maxLevel < level)
+            else if (!openAbove && (maxLevel > 0 || !dbcOverride) && maxLevel < level)
                 lockData = LFG_LOCKSTATUS_TOO_HIGH_LEVEL;
             else if (dungeon->seasonal && !IsSeasonActive(dungeon->id))
                 lockData = LFG_LOCKSTATUS_NOT_IN_SEASON;
@@ -590,7 +597,13 @@ namespace lfg
                 }
             }
 
+            uint32 const lockBeforeScripts = lockData;
             sScriptMgr->OnInitializeLockedDungeons(player, level, lockData, dungeon);
+
+            // A script that works out its own level range can lock the dungeon as too high again.
+            // Keep what the checks above found instead.
+            if (openAbove && lockData == LFG_LOCKSTATUS_TOO_HIGH_LEVEL)
+                lockData = lockBeforeScripts;
 
             /* TODO VoA closed if WG is not under team control (LFG_LOCKSTATUS_RAID_LOCKED)
                 lockData = LFG_LOCKSTATUS_TOO_LOW_GEAR_SCORE;
