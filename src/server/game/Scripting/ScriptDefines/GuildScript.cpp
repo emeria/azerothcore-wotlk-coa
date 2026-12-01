@@ -84,6 +84,11 @@ bool ScriptMgr::CanGuildInviteMember(Guild const* guild, Player* inviter, Player
     CALL_ENABLED_BOOLEAN_HOOKS(GuildScript, GUILDHOOK_CAN_GUILD_INVITE_MEMBER, !script->CanGuildInviteMember(guild, inviter, invitee));
 }
 
+bool ScriptMgr::CanGuildCommandAddMember(Guild const* guild, ObjectGuid guid, std::string const& name, uint8 race, std::string& refusal)
+{
+    CALL_ENABLED_BOOLEAN_HOOKS(GuildScript, GUILDHOOK_CAN_GUILD_COMMAND_ADD_MEMBER, !script->CanGuildCommandAddMember(guild, guid, name, race, refusal));
+}
+
 GuildScript::GuildScript(char const* name, std::vector<uint16> enabledHooks)
     : ScriptObject(name, GUILDHOOK_END)
 {

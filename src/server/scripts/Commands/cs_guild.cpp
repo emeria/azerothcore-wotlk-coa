@@ -15,11 +15,14 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "CharacterCache.h"
 #include "Chat.h"
 #include "CommandScript.h"
 #include "Guild.h"
 #include "GuildMgr.h"
+#include "Player.h"
 #include "RBAC.h"
+#include "ScriptMgr.h"
 
 using namespace Acore::ChatCommands;
 
@@ -135,6 +138,23 @@ public:
         Guild* targetGuild = sGuildMgr->GetGuildByName(guildName);
         if (!targetGuild)
             return false;
+
+        // A script can refuse the character, such as a themed guild that takes only some races. The race comes from
+        // the character cache, so an offline character is checked too.
+        uint8 race = 0;
+        if (Player* player = target->GetConnectedPlayer())
+            race = player->getRace();
+        else if (CharacterCacheEntry const* entry = sCharacterCache->GetCharacterCacheByGuid(target->GetGUID()))
+            race = entry->Race;
+
+        std::string refusal;
+        if (!sScriptMgr->CanGuildCommandAddMember(targetGuild, target->GetGUID(), target->GetName(), race, refusal))
+        {
+            if (refusal.empty())
+                refusal = Acore::StringFormat("{} can't join {}.", target->GetName(), targetGuild->GetName());
+            handler->SendErrorMessage(refusal, false);
+            return false;
+        }
 
         // player's guild membership checked in AddMember before add
         return targetGuild->AddMember(target->GetGUID());
