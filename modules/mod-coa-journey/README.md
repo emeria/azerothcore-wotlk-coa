@@ -57,3 +57,36 @@ In the characters database (`data/sql/updates/pending_db_characters/rev_20261201
 Hooks only queue events; every 10 seconds (or at 200 queued) one transaction writes them. The log line
 `Journey since start` (every 10 minutes, logger `module.journey`) gives the counts per kind; each flush logs its
 own counts at debug level.
+
+## Addon protocol (`JRNY`)
+
+The journey addon asks with an addon whisper to its own character, prefix `JRNY`:
+
+```lua
+SendAddonMessage("JRNY", "P 0", "WHISPER", UnitName("player"))
+```
+
+| Request | Answer |
+|---|---|
+| `P <page> [since]` | People met, last seen first. With `since` (Unix time), only pairs seen at or after it |
+| `E <guid> <page>` | Events shared with that person, newest first |
+| `R <page>` | Recent events of any kind, newest first |
+
+Pages start at 0 and hold 25 pairs or events. Every query is limited to the asking character's own rows: its
+`journey_pair` rows, and events it has a `journey_party` row in. Whether someone is a bot is never sent.
+
+The server answers with `JRNY` addon messages to that character only, at most 10 a second, each under 250
+bytes. A message holds one or more records separated by `;`; fields within a record are separated by spaces.
+
+| Record | Fields |
+|---|---|
+| `p` | other guid, name, class, first seen, last seen, first zone, chat lines, group minutes, dungeons, bosses, quests, trades, duels won, duels lost, helped, helped by |
+| `e` | event id, time, kind, zone, ref, value (see the kinds table above) |
+| `t` | event id, a piece of the event's text. Join the pieces of one event in order |
+| `w` | event id, guid, name, class, level, role (0 took part, 1 did it, 2 was the target). The asker is included |
+| `d` | request letter, page, rows sent, 1 if there is another page |
+| `x` | `off` (recording is off), `bad` (request not understood) or `busy` (the last request is still being read) |
+
+Times are Unix seconds. Names and text escape `%`, `;`, tab and line breaks as `%25`, `%3B`, `%09`, `%0A` and
+`%0D`. A new request drops whatever is left of the previous answer. Requests are answered only with
+`Journey.Enable = 1`.
