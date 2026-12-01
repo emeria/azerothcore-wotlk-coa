@@ -18,6 +18,33 @@ namespace CoaJourney
         KindRaid = 4,
         KindGuildChat = 5,
         KindGrouped = 10,
+        KindLfgGroup = 11,
+        KindBossKilled = 12,
+        KindDungeonCleared = 13,
+        KindQuest = 14,
+        KindTrade = 20,
+        KindGift = 21,
+        KindDuel = 22,
+        KindResurrected = 23,
+        KindGuildJoined = 30,
+        KindGuildLeft = 31,
+        KindGuildRank = 32,
+    };
+
+    enum DuelEnd : uint8_t
+    {
+        DuelEndInterrupted = 0,
+        DuelEndWon = 1,
+        DuelEndFled = 2,
+    };
+
+    enum GuildLog : uint8_t
+    {
+        GuildLogJoin = 2,
+        GuildLogPromote = 3,
+        GuildLogDemote = 4,
+        GuildLogUninvite = 5,
+        GuildLogLeave = 6,
     };
 
     enum Role : uint8_t
@@ -28,6 +55,7 @@ namespace CoaJourney
     };
 
     constexpr int64_t GroupedMinimumSeconds = 120;
+    constexpr int64_t QuestWindowSeconds = 60;
     constexpr uint32_t FlushIntervalMs = 10000;
     constexpr std::size_t FlushQueueSize = 200;
     constexpr std::size_t TextMaxBytes = 255;
@@ -48,6 +76,14 @@ namespace CoaJourney
         std::size_t other = 0;
         uint32_t chatLines = 0;
         uint32_t groupMinutes = 0;
+        uint32_t dungeons = 0;
+        uint32_t bosses = 0;
+        uint32_t quests = 0;
+        uint32_t trades = 0;
+        uint32_t duelsWon = 0;
+        uint32_t duelsLost = 0;
+        uint32_t helped = 0;
+        uint32_t helpedBy = 0;
     };
 
     struct Event
@@ -60,6 +96,7 @@ namespace CoaJourney
         uint32_t ref = 0;
         uint32_t value = 0;
         std::optional<std::string> text;
+        bool keep = false;
         std::vector<Person> people;
         std::vector<PairDelta> pairs;
     };
@@ -68,6 +105,19 @@ namespace CoaJourney
     {
         Person person;
         int64_t joinedAt = 0;
+    };
+
+    struct QuestWindow
+    {
+        uint32_t groupId = 0;
+        Event event;
+    };
+
+    struct TradeSide
+    {
+        Person person;
+        uint32_t money = 0;
+        uint8_t items = 0;
     };
 
     inline bool IsChat(uint8_t kind)
@@ -80,6 +130,44 @@ namespace CoaJourney
         return !person.isBot || (permanentEnabled && person.permanent);
     }
 
+    inline bool KeptBetweenPermanentBots(uint8_t kind)
+    {
+        switch (kind)
+        {
+            case KindGrouped:
+            case KindBossKilled:
+            case KindDungeonCleared:
+            case KindDuel:
+            case KindGuildJoined:
+            case KindGuildLeft:
+            case KindGuildRank:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    inline bool AlwaysKept(uint8_t kind)
+    {
+        switch (kind)
+        {
+            case KindTrade:
+            case KindGift:
+            case KindDuel:
+            case KindResurrected:
+            case KindGuildJoined:
+            case KindGuildLeft:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    inline char const* FirstTogetherColumn(uint8_t kind)
+    {
+        return kind == KindDungeonCleared ? "dungeons" : nullptr;
+    }
+
     inline bool ShouldRecord(Event const& event, bool permanentEnabled)
     {
         if (event.people.size() < 2 || event.pairs.empty())
@@ -90,7 +178,7 @@ namespace CoaJourney
         if (realPlayer)
             return true;
 
-        if (IsChat(event.kind) || !permanentEnabled)
+        if (!KeptBetweenPermanentBots(event.kind) || !permanentEnabled)
             return false;
 
         return std::any_of(event.people.begin(), event.people.end(),
@@ -153,6 +241,163 @@ namespace CoaJourney
         }
 
         return pairs;
+    }
+
+    inline PairDelta TogetherDelta(Event const& event, std::size_t owner, std::size_t other)
+    {
+        PairDelta delta{ owner, other };
+        uint8_t const ownerRole = event.people[owner].role;
+        uint8_t const otherRole = event.people[other].role;
+        uint32_t const gave = ownerRole == RoleDidIt && otherRole == RoleTarget ? 1 : 0;
+        uint32_t const received = ownerRole == RoleTarget && otherRole == RoleDidIt ? 1 : 0;
+
+        switch (event.kind)
+        {
+            case KindBossKilled:
+                delta.bosses = 1;
+                break;
+            case KindDungeonCleared:
+                delta.dungeons = 1;
+                break;
+            case KindQuest:
+                delta.quests = 1;
+                break;
+            case KindTrade:
+                delta.trades = 1;
+                break;
+            case KindGift:
+                delta.trades = 1;
+                delta.helped = gave;
+                delta.helpedBy = received;
+                break;
+            case KindResurrected:
+                delta.helped = gave;
+                delta.helpedBy = received;
+                break;
+            case KindDuel:
+                delta.duelsWon = gave;
+                delta.duelsLost = received;
+                break;
+            default:
+                break;
+        }
+
+        return delta;
+    }
+
+    inline Event Together(uint8_t kind, std::vector<Person> people, int64_t at, uint32_t ref, uint32_t value,
+        bool permanentEnabled)
+    {
+        Event event;
+        event.at = at;
+        event.kind = kind;
+        event.ref = ref;
+        event.value = value;
+        event.keep = AlwaysKept(kind);
+        event.people = Distinct(std::move(people));
+
+        for (std::size_t owner = 0; owner < event.people.size(); ++owner)
+        {
+            if (!IsOwner(event.people[owner], permanentEnabled))
+                continue;
+
+            for (std::size_t other = 0; other < event.people.size(); ++other)
+                if (other != owner)
+                    event.pairs.push_back(TogetherDelta(event, owner, other));
+        }
+
+        return event;
+    }
+
+    inline std::optional<Event> TradeEvent(TradeSide first, TradeSide second, int64_t at, bool permanentEnabled)
+    {
+        bool const firstGave = first.money || first.items;
+        bool const secondGave = second.money || second.items;
+        if (!firstGave && !secondGave)
+            return std::nullopt;
+
+        if (firstGave && secondGave)
+        {
+            first.person.role = RoleTookPart;
+            second.person.role = RoleTookPart;
+            return Together(KindTrade, { first.person, second.person }, at, 0, first.money + second.money,
+                permanentEnabled);
+        }
+
+        TradeSide& giver = firstGave ? first : second;
+        TradeSide& receiver = firstGave ? second : first;
+        giver.person.role = RoleDidIt;
+        receiver.person.role = RoleTarget;
+        return Together(KindGift, { giver.person, receiver.person }, at, 0, giver.money, permanentEnabled);
+    }
+
+    inline std::optional<Event> DuelEvent(Person winner, Person loser, uint8_t end, int64_t at, bool permanentEnabled)
+    {
+        if (end == DuelEndInterrupted)
+            return std::nullopt;
+
+        winner.role = RoleDidIt;
+        loser.role = RoleTarget;
+        return Together(KindDuel, { winner, loser }, at, 0, end, permanentEnabled);
+    }
+
+    inline uint8_t GuildKind(uint8_t logType)
+    {
+        switch (logType)
+        {
+            case GuildLogJoin:
+                return KindGuildJoined;
+            case GuildLogLeave:
+            case GuildLogUninvite:
+                return KindGuildLeft;
+            case GuildLogPromote:
+            case GuildLogDemote:
+                return KindGuildRank;
+            default:
+                return 0;
+        }
+    }
+
+    inline void AddQuestCompletion(std::vector<QuestWindow>& windows, uint32_t groupId, Event completion)
+    {
+        for (QuestWindow& window : windows)
+        {
+            if (window.groupId == groupId && window.event.ref == completion.ref &&
+                completion.at - window.event.at <= QuestWindowSeconds)
+            {
+                window.event.people.insert(window.event.people.end(), completion.people.begin(),
+                    completion.people.end());
+                return;
+            }
+        }
+
+        windows.push_back({ groupId, std::move(completion) });
+    }
+
+    inline std::vector<Event> CloseQuestWindows(std::vector<QuestWindow>& windows, int64_t now, bool all,
+        bool permanentEnabled)
+    {
+        std::vector<Event> closed;
+        for (auto window = windows.begin(); window != windows.end();)
+        {
+            if (!all && now - window->event.at <= QuestWindowSeconds)
+            {
+                ++window;
+                continue;
+            }
+
+            Event const& open = window->event;
+            Event event = Together(KindQuest, open.people, open.at, open.ref, 0, permanentEnabled);
+            event.mapId = open.mapId;
+            event.zoneId = open.zoneId;
+            event.instanceId = open.instanceId;
+            if (ShouldRecord(event, permanentEnabled))
+                closed.push_back(std::move(event));
+
+            window = windows.erase(window);
+        }
+
+        return closed;
     }
 
     inline std::optional<Event> EndSpans(std::vector<SpanMember> const& leavers, std::vector<SpanMember> const& stayers,

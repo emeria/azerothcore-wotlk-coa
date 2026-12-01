@@ -1,15 +1,22 @@
+#include "CharacterCache.h"
 #include "CoaJourneyRules.h"
 #include "Config.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
+#include "GlobalScript.h"
 #include "Group.h"
 #include "GroupReference.h"
 #include "GroupScript.h"
+#include "Guild.h"
+#include "GuildScript.h"
+#include "LFGMgr.h"
 #include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerScript.h"
+#include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "StringFormat.h"
 #include "World.h"
@@ -36,6 +43,12 @@ namespace
 
     Settings settings;
     std::unordered_set<uint32> permanentBots;
+
+    std::mutex botAccountLock;
+    std::unordered_set<uint32> botAccounts;
+
+    std::mutex questLock;
+    std::vector<QuestWindow> questWindows;
 
     std::mutex queueLock;
     std::vector<Event> queue;
@@ -67,6 +80,32 @@ namespace
         return person;
     }
 
+    std::optional<Person> PersonByGuid(uint32 low, uint8 role = RoleTookPart)
+    {
+        if (!low)
+            return std::nullopt;
+
+        ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(low);
+        if (Player* player = ObjectAccessor::FindConnectedPlayer(guid))
+            return PersonOf(player, role);
+
+        CharacterCacheEntry const* cached = sCharacterCache->GetCharacterCacheByGuid(guid);
+        if (!cached)
+            return std::nullopt;
+
+        Person person;
+        person.guid = low;
+        person.name = cached->Name;
+        person.level = cached->Level;
+        {
+            std::lock_guard<std::mutex> guard(botAccountLock);
+            person.isBot = botAccounts.count(cached->AccountId) > 0;
+        }
+        person.permanent = person.isBot && permanentBots.count(low);
+        person.role = role;
+        return person;
+    }
+
     void Locate(Event& event, Player* player)
     {
         event.mapId = static_cast<uint16>(player->GetMapId());
@@ -78,6 +117,100 @@ namespace
     {
         std::lock_guard<std::mutex> guard(queueLock);
         queue.push_back(std::move(event));
+    }
+
+    void EnqueueIfShared(Event&& event)
+    {
+        if (ShouldRecord(event, settings.permanent))
+            Enqueue(std::move(event));
+    }
+
+    std::vector<Person> PeopleOnMap(Map* map)
+    {
+        std::vector<Person> people;
+        for (MapReference const& ref : map->GetPlayers())
+            if (Player* player = ref.GetSource())
+                if (player->IsInWorld())
+                    people.push_back(PersonOf(player));
+        return people;
+    }
+
+    void LocateOnMap(Event& event, Map* map)
+    {
+        event.mapId = static_cast<uint16>(map->GetId());
+        event.instanceId = map->GetInstanceId();
+        for (MapReference const& ref : map->GetPlayers())
+        {
+            if (Player* player = ref.GetSource())
+            {
+                event.zoneId = static_cast<uint16>(player->GetZoneId());
+                break;
+            }
+        }
+    }
+
+    uint32 EncounterId(DungeonEncounterList const* encounters, EncounterCreditType type, uint32 creditEntry)
+    {
+        if (!encounters)
+            return 0;
+
+        for (DungeonEncounter const* encounter : *encounters)
+            if (encounter->creditType == type && encounter->creditEntry == creditEntry && encounter->dbcEntry)
+                return encounter->dbcEntry->id;
+
+        return 0;
+    }
+
+    void RecordQuest(Player* player, Quest const* quest)
+    {
+        Group* group = player->GetGroup();
+        if (!settings.enabled || !quest || !group)
+            return;
+
+        Event completion;
+        completion.at = Now();
+        completion.kind = KindQuest;
+        completion.ref = quest->GetQuestId();
+        completion.people.push_back(PersonOf(player));
+        Locate(completion, player);
+
+        std::lock_guard<std::mutex> guard(questLock);
+        AddQuestCompletion(questWindows, group->GetGUID().GetCounter(), std::move(completion));
+    }
+
+    void CloseQuests(bool all)
+    {
+        std::vector<Event> closed;
+        {
+            std::lock_guard<std::mutex> guard(questLock);
+            closed = CloseQuestWindows(questWindows, Now(), all, settings.permanent);
+        }
+
+        for (Event& event : closed)
+            Enqueue(std::move(event));
+    }
+
+    void RecordGuildEvent(Guild* guild, uint8 logType, uint32 actorLow, uint32 targetLow, uint8 newRank)
+    {
+        uint8 const kind = GuildKind(logType);
+        if (!settings.enabled || !guild || !kind)
+            return;
+
+        std::vector<Person> people;
+        Player* actor = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(actorLow));
+        if (std::optional<Person> person = PersonByGuid(actorLow, RoleDidIt))
+            people.push_back(*person);
+        if (logType != GuildLogJoin && logType != GuildLogLeave)
+            if (std::optional<Person> person = PersonByGuid(targetLow, RoleTarget))
+                people.push_back(*person);
+        if (std::optional<Person> master = PersonByGuid(guild->GetLeaderGUID().GetCounter()))
+            people.push_back(*master);
+
+        uint32 const value = logType == GuildLogUninvite ? 1 : (kind == KindGuildRank ? newRank : 0);
+        Event event = Together(kind, std::move(people), Now(), guild->GetId(), value, settings.permanent);
+        if (actor)
+            Locate(event, actor);
+        EnqueueIfShared(std::move(event));
     }
 
     void RecordChat(Player* speaker, uint8 kind, std::string const& msg, std::vector<Player*> const& others)
@@ -289,9 +422,9 @@ namespace
     void AppendEvent(CharacterDatabaseTransaction& trans, Event const& event)
     {
         trans->Append(Acore::StringFormat("INSERT INTO `journey_event` (`at`, `kind`, `map_id`, `zone_id`, "
-            "`instance_id`, `ref`, `value`, `text`, `keep`) VALUES (FROM_UNIXTIME({}), {}, {}, {}, {}, {}, {}, {}, 0)",
+            "`instance_id`, `ref`, `value`, `text`, `keep`) VALUES (FROM_UNIXTIME({}), {}, {}, {}, {}, {}, {}, {}, {})",
             event.at, event.kind, event.mapId, event.zoneId, event.instanceId, event.ref, event.value,
-            event.text ? Quoted(*event.text) : std::string("NULL")));
+            event.text ? Quoted(*event.text) : std::string("NULL"), event.keep ? 1 : 0));
 
         std::string party;
         for (Person const& person : event.people)
@@ -303,6 +436,8 @@ namespace
         trans->Append("INSERT INTO `journey_party` (`event_id`, `guid`, `role`, `is_bot`, `name`, `level`) VALUES " +
             party);
 
+        char const* firstColumn = FirstTogetherColumn(event.kind);
+        std::string const firstTogether = firstColumn ? Acore::StringFormat(" AND `{}` > 0", firstColumn) : "";
         std::string unmet;
         std::string pairs;
         for (PairDelta const& pair : event.pairs)
@@ -311,18 +446,26 @@ namespace
             Person const& other = event.people[pair.other];
             unmet += unmet.empty() ? "" : " OR ";
             unmet += Acore::StringFormat("NOT EXISTS (SELECT 1 FROM `journey_pair` WHERE `guid` = {} AND "
-                "`other_guid` = {})", owner.guid, other.guid);
+                "`other_guid` = {}{})", owner.guid, other.guid, firstTogether);
             pairs += pairs.empty() ? "" : ", ";
-            pairs += Acore::StringFormat("({}, {}, {}, FROM_UNIXTIME({}), FROM_UNIXTIME({}), {}, {}, {})", owner.guid,
-                other.guid, Quoted(other.name), event.at, event.at, event.zoneId, pair.chatLines, pair.groupMinutes);
+            pairs += Acore::StringFormat("({}, {}, {}, FROM_UNIXTIME({}), FROM_UNIXTIME({}), {}, {}, {}, {}, {}, {}, "
+                "{}, {}, {}, {}, {})", owner.guid, other.guid, Quoted(other.name), event.at, event.at, event.zoneId,
+                pair.chatLines, pair.groupMinutes, pair.dungeons, pair.bosses, pair.quests, pair.trades,
+                pair.duelsWon, pair.duelsLost, pair.helped, pair.helpedBy);
         }
 
-        trans->Append("UPDATE `journey_event` SET `keep` = 1 WHERE `id` = LAST_INSERT_ID() AND (" + unmet + ")");
+        if (!event.keep)
+            trans->Append("UPDATE `journey_event` SET `keep` = 1 WHERE `id` = LAST_INSERT_ID() AND (" + unmet + ")");
         trans->Append("INSERT INTO `journey_pair` (`guid`, `other_guid`, `other_name`, `first_at`, `last_at`, "
-            "`first_zone_id`, `chat_lines`, `group_minutes`) VALUES " + pairs + " ON DUPLICATE KEY UPDATE "
+            "`first_zone_id`, `chat_lines`, `group_minutes`, `dungeons`, `bosses`, `quests`, `trades`, "
+            "`duels_won`, `duels_lost`, `helped`, `helped_by`) VALUES " + pairs + " ON DUPLICATE KEY UPDATE "
             "`other_name` = VALUES(`other_name`), `last_at` = VALUES(`last_at`), "
             "`chat_lines` = `chat_lines` + VALUES(`chat_lines`), "
-            "`group_minutes` = `group_minutes` + VALUES(`group_minutes`)");
+            "`group_minutes` = `group_minutes` + VALUES(`group_minutes`), "
+            "`dungeons` = `dungeons` + VALUES(`dungeons`), `bosses` = `bosses` + VALUES(`bosses`), "
+            "`quests` = `quests` + VALUES(`quests`), `trades` = `trades` + VALUES(`trades`), "
+            "`duels_won` = `duels_won` + VALUES(`duels_won`), `duels_lost` = `duels_lost` + VALUES(`duels_lost`), "
+            "`helped` = `helped` + VALUES(`helped`), `helped_by` = `helped_by` + VALUES(`helped_by`)");
     }
 
     std::string KindCounts(std::array<uint64, 256> const& counts)
@@ -394,10 +537,33 @@ namespace
         return plain ? schema : std::string();
     }
 
+    bool PlayerbotsTableExists(std::string const& schema, std::string const& table)
+    {
+        return CharacterDatabase.Query("SELECT 1 FROM `information_schema`.`tables` WHERE `table_schema` = '{}' AND "
+            "`table_name` = '{}'", schema, table) != nullptr;
+    }
+
+    void LoadBotAccounts(std::string const& schema)
+    {
+        if (!PlayerbotsTableExists(schema, "playerbots_account_type"))
+            return;
+
+        QueryResult result = CharacterDatabase.Query("SELECT `account_id` FROM `{}`.`playerbots_account_type` WHERE "
+            "`account_type` <> 0", schema);
+        if (!result)
+            return;
+
+        std::lock_guard<std::mutex> guard(botAccountLock);
+        do
+        {
+            botAccounts.insert(result->Fetch()[0].Get<uint32>());
+        } while (result->NextRow());
+    }
+
     void LoadPermanentBots()
     {
         permanentBots.clear();
-        if (!settings.enabled || !settings.permanent)
+        if (!settings.enabled)
             return;
 
         std::string const schema = PlayerbotsSchema();
@@ -406,6 +572,10 @@ namespace
             LOG_INFO("module.journey", "Journey: no PlayerbotsDatabaseInfo, no permanent bots");
             return;
         }
+
+        LoadBotAccounts(schema);
+        if (!settings.permanent)
+            return;
 
         if (!CharacterDatabase.Query("SELECT 1 FROM `information_schema`.`tables` WHERE `table_schema` = '{}' AND "
             "`table_name` = 'playerbots_permanent_bots'", schema))
@@ -458,6 +628,7 @@ namespace
             if (full || _sinceFlush >= FlushIntervalMs)
             {
                 _sinceFlush = 0;
+                CloseQuests(false);
                 Flush(false);
             }
 
@@ -473,6 +644,7 @@ namespace
         void OnShutdown() override
         {
             EndAllSpans();
+            CloseQuests(true);
             Flush(true);
         }
 
@@ -487,7 +659,8 @@ namespace
     public:
         CoaJourneyPlayer() : PlayerScript("CoaJourneyPlayer", { PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_LOGOUT,
             PLAYERHOOK_ON_AFTER_CHAT, PLAYERHOOK_ON_AFTER_PRIVATE_CHAT, PLAYERHOOK_ON_AFTER_GROUP_CHAT,
-            PLAYERHOOK_ON_AFTER_GUILD_CHAT }) { }
+            PLAYERHOOK_ON_AFTER_GUILD_CHAT, PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_DUEL_END,
+            PLAYERHOOK_ON_PLAYER_RESURRECT, PLAYERHOOK_ON_TRADE_COMPLETE }) { }
 
         void OnPlayerLogin(Player* player) override
         {
@@ -498,6 +671,11 @@ namespace
             {
                 std::lock_guard<std::mutex> guard(onlineLock);
                 onlinePlayers.insert(player->GetGUID().GetCounter());
+            }
+            else if (player->GetSession())
+            {
+                std::lock_guard<std::mutex> guard(botAccountLock);
+                botAccounts.insert(player->GetSession()->GetAccountId());
             }
 
             StartSpan(player->GetGroup(), player);
@@ -545,6 +723,57 @@ namespace
             if (ChatOn(player, language))
                 RecordGuildChat(player, type, msg);
         }
+
+        void OnPlayerCompleteQuest(Player* player, Quest const* quest) override
+        {
+            RecordQuest(player, quest);
+        }
+
+        void OnPlayerDuelEnd(Player* winner, Player* loser, DuelCompleteType type) override
+        {
+            if (!settings.enabled || !winner || !loser)
+                return;
+
+            if (std::optional<Event> event = DuelEvent(PersonOf(winner), PersonOf(loser), static_cast<uint8>(type),
+                Now(), settings.permanent))
+            {
+                Locate(*event, loser);
+                EnqueueIfShared(std::move(*event));
+            }
+        }
+
+        void OnPlayerResurrect(Player* player, float restorePercent, bool& applySickness) override
+        {
+            if (!settings.enabled || restorePercent != 0.0f || applySickness)
+                return;
+
+            ObjectGuid const caster = player->GetResurrectRequestGuid();
+            if (!caster.IsPlayer() || caster == player->GetGUID())
+                return;
+
+            std::optional<Person> healer = PersonByGuid(caster.GetCounter(), RoleDidIt);
+            if (!healer)
+                return;
+
+            Event event = Together(KindResurrected, { *healer, PersonOf(player, RoleTarget) }, Now(), 0, 0,
+                settings.permanent);
+            Locate(event, player);
+            EnqueueIfShared(std::move(event));
+        }
+
+        void OnPlayerTradeComplete(Player* player, Player* trader, uint32 playerMoney, uint32 traderMoney,
+            uint8 playerItems, uint8 traderItems) override
+        {
+            if (!settings.enabled || !player || !trader)
+                return;
+
+            if (std::optional<Event> event = TradeEvent({ PersonOf(player), playerMoney, playerItems },
+                { PersonOf(trader), traderMoney, traderItems }, Now(), settings.permanent))
+            {
+                Locate(*event, player);
+                EnqueueIfShared(std::move(*event));
+            }
+        }
     };
 
     class CoaJourneyGroup : public GroupScript
@@ -567,6 +796,68 @@ namespace
         void OnDisband(Group* group) override
         {
             EndGroupSpans(group->GetGUID().GetCounter(), {}, true);
+        }
+    };
+
+    class CoaJourneyGlobal : public GlobalScript
+    {
+    public:
+        CoaJourneyGlobal() : GlobalScript("CoaJourneyGlobal", { GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE,
+            GLOBALHOOK_ON_LFG_PROPOSAL_MADE_GROUP }) { }
+
+        void OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry, Unit* /*source*/,
+            Difficulty /*difficulty*/, DungeonEncounterList const* encounters, uint32 dungeonCompleted,
+            bool updated) override
+        {
+            if (!settings.enabled || !map || !updated)
+                return;
+
+            std::vector<Person> const people = PeopleOnMap(map);
+            Event boss = Together(KindBossKilled, people, Now(), EncounterId(encounters, type, creditEntry), 0,
+                settings.permanent);
+            LocateOnMap(boss, map);
+            EnqueueIfShared(std::move(boss));
+
+            if (!dungeonCompleted)
+                return;
+
+            Event cleared = Together(KindDungeonCleared, people, Now(), dungeonCompleted, 0, settings.permanent);
+            LocateOnMap(cleared, map);
+            EnqueueIfShared(std::move(cleared));
+        }
+
+        void OnLfgProposalMadeGroup(lfg::LfgProposal const& proposal, Group* group) override
+        {
+            if (!settings.enabled || !group)
+                return;
+
+            std::vector<Person> people;
+            Player* anyone = nullptr;
+            for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+            {
+                if (Player* member = itr->GetSource())
+                {
+                    people.push_back(PersonOf(member));
+                    anyone = anyone ? anyone : member;
+                }
+            }
+
+            Event event = Together(KindLfgGroup, std::move(people), Now(), proposal.dungeonId, 0, settings.permanent);
+            if (anyone)
+                Locate(event, anyone);
+            EnqueueIfShared(std::move(event));
+        }
+    };
+
+    class CoaJourneyGuild : public GuildScript
+    {
+    public:
+        CoaJourneyGuild() : GuildScript("CoaJourneyGuild", { GUILDHOOK_ON_EVENT }) { }
+
+        void OnEvent(Guild* guild, uint8 eventType, ObjectGuid::LowType playerGuid1, ObjectGuid::LowType playerGuid2,
+            uint8 newRank) override
+        {
+            RecordGuildEvent(guild, eventType, playerGuid1, playerGuid2, newRank);
         }
     };
 
@@ -593,5 +884,7 @@ void AddSC_coa_journey()
     new CoaJourneyWorld();
     new CoaJourneyPlayer();
     new CoaJourneyGroup();
+    new CoaJourneyGlobal();
+    new CoaJourneyGuild();
     new CoaJourneyPlayerbot();
 }
