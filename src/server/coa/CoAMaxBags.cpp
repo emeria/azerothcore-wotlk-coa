@@ -16,7 +16,7 @@ using namespace Acore::ChatCommands;
 
 namespace
 {
-    constexpr uint8 BankBagSlots = BANK_SLOT_BAG_END - BANK_SLOT_BAG_START;
+    constexpr uint8 CoaBankBagSlots = BANK_SLOT_BAG_END - BANK_SLOT_BAG_START;
     constexpr uint8 CarriedBagSlots = INVENTORY_SLOT_BAG_END - INVENTORY_SLOT_BAG_START;
 
     uint32 Extras(ItemTemplate const& bag)
@@ -171,7 +171,7 @@ public:
             return false;
         }
 
-        uint32 const count = CarriedBagSlots + (bank ? BankBagSlots : 0);
+        uint32 const count = CarriedBagSlots + (bank ? CoaBankBagSlots : 0);
         ObjectGuid::LowType const guid = target->GetGUID().GetCounter();
         Player* player = target->GetConnectedPlayer();
 
@@ -203,7 +203,7 @@ public:
                     bags.push_back(bag);
             SendItems(trans, nullptr, guid, bags, "Your new bags", "A game master sent you these bags.");
             if (bank)
-                trans->Append("UPDATE characters SET bankSlots = {} WHERE guid = {}", BankBagSlots, guid);
+                trans->Append("UPDATE characters SET bankSlots = {} WHERE guid = {}", CoaBankBagSlots, guid);
             CharacterDatabase.CommitTransaction(trans);
             handler->PSendSysMessage("{} is offline: mailed {}{}.", target->GetName(), BagText(uint32(bags.size()), *best),
                 bank ? "; all bank slots open" : "");
@@ -216,7 +216,7 @@ public:
             FillSlot(player, trans, *best, slot, false, carried, oldItems, newBags);
         if (bank)
         {
-            player->SetBankBagSlotCount(BankBagSlots);
+            player->SetBankBagSlotCount(CoaBankBagSlots);
             for (uint8 slot = BANK_SLOT_BAG_START; slot < BANK_SLOT_BAG_END; ++slot)
                 FillSlot(player, trans, *best, slot, true, banked, oldItems, newBags);
         }
@@ -249,13 +249,13 @@ public:
 
         if (Player* player = target->GetConnectedPlayer())
         {
-            player->SetBankBagSlotCount(BankBagSlots);
-            handler->PSendSysMessage("Opened all {} bank bag slots for {}.", BankBagSlots, target->GetName());
+            player->SetBankBagSlotCount(CoaBankBagSlots);
+            handler->PSendSysMessage("Opened all {} bank bag slots for {}.", CoaBankBagSlots, target->GetName());
             return true;
         }
 
-        CharacterDatabase.Execute("UPDATE characters SET bankSlots = {} WHERE guid = {}", BankBagSlots, target->GetGUID().GetCounter());
-        handler->PSendSysMessage("Opened all {} bank bag slots for {} (offline, shows at next login).", BankBagSlots, target->GetName());
+        CharacterDatabase.Execute("UPDATE characters SET bankSlots = {} WHERE guid = {}", CoaBankBagSlots, target->GetGUID().GetCounter());
+        handler->PSendSysMessage("Opened all {} bank bag slots for {} (offline, shows at next login).", CoaBankBagSlots, target->GetName());
         return true;
     }
 };
