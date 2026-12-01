@@ -654,6 +654,16 @@ void WorldSession::HandleAcceptTradeOpcode(WorldPacket& /*recvPacket*/)
             my_trade->GetMoney(), his_trade->GetMoney(),
             myItemsStr, hisItemsStr);
 
+        uint8 myGave = my_spell ? 1 : 0;
+        uint8 hisGave = his_spell ? 1 : 0;
+        for (uint8 i = 0; i < TRADE_SLOT_TRADED_COUNT; ++i)
+        {
+            myGave += myItemsInfo[i].present ? 1 : 0;
+            hisGave += hisItemsInfo[i].present ? 1 : 0;
+        }
+        sScriptMgr->OnPlayerTradeComplete(_player, trader, my_trade->GetMoney(), his_trade->GetMoney(), myGave,
+            hisGave);
+
         if (my_spell)
             my_spell->prepare(&my_targets);
 

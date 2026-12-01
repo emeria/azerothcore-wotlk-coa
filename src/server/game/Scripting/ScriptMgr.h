@@ -511,6 +511,8 @@ public: /* PlayerScript */
     void OnPlayerAfterChat(Player* player, uint32 type, uint32 language, std::string const& msg, Channel* channel);
     void OnPlayerAfterSendMail(Player* player, ObjectGuid receiverGuid, uint32 receiverAccount, std::string const& receiverName, uint32 mailId,
         std::string const& subject, std::string const& body);
+    void OnPlayerTradeComplete(Player* player, Player* trader, uint32 playerMoney, uint32 traderMoney,
+        uint8 playerItems, uint8 traderItems);
     void OnPlayerLearnTalents(Player* player, uint32 talentId, uint32 talentRank, uint32 spellid);
     void OnPlayerEnterCombat(Player* player, Unit* enemy);
     void OnPlayerLeaveCombat(Player* player);
