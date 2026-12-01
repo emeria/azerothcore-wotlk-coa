@@ -2222,6 +2222,16 @@ void AuraEffect::HandleAuraModShapeshift(AuraApplication const* aurApp, uint8 mo
         case FORM_STEALTH:                                  // 0x1E
         case FORM_MOONKIN:                                  // 0x1F
         case FORM_SPIRITOFREDEMPTION:                       // 0x20
+
+        // CoA forms keep the class's own power
+        case FORM_TOWER_FORMATION:                          // 0x24
+        case FORM_ASSAULT_FORMATION:                        // 0x25
+        case FORM_TINKER_MECHSUIT:                          // 0x31
+        case FORM_NECROMANCER_LICH:                         // 0x32
+        case FORM_ROTWEAVER:                                // 0x36
+        case FORM_DEMON:                                    // 0x38
+        case FORM_CURSED:                                   // 0x39
+        case FORM_BEAST:                                    // 0x3B
             break;
         default:
             LOG_ERROR("spells.aura.effect", "Auras: Unknown Shapeshift Type: {}", GetMiscValue());
