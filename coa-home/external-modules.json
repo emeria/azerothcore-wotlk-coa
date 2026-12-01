@@ -30,7 +30,7 @@
     {
       "folder": "mod-playerbots",
       "repository": "emeria/mod-playerbots",
-      "sha": "6489a005ce594ad75dac21f38e20180f4feb692d"
+      "sha": "df84b4983b585db0cea45aaa7622b1c5486712b7"
     },
     {
       "folder": "mod-dungeon-clear",
@@ -42,7 +42,7 @@
     {
       "folder": "mod-pbc",
       "repository": "emeria/mod-pbc",
-      "sha": "3ca5727730229c04dc297daff47bfcb18ca072b2"
+      "sha": "32791b45aa3c842385028f27bd7b33477222bd80"
     }
   ]
 }
