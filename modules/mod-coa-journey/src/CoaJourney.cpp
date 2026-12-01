@@ -1,4 +1,6 @@
 #include "CharacterCache.h"
+#include "Chat.h"
+#include "CommandScript.h"
 #include "CoaJourneyRules.h"
 #include "Config.h"
 #include "DatabaseEnv.h"
@@ -19,13 +21,18 @@
 #include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "StringFormat.h"
+#include "Timer.h"
 #include "World.h"
 #include "WorldSession.h"
 #include "WorldScript.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -39,6 +46,8 @@ namespace
         bool chat = true;
         bool playerWhisperText = false;
         bool permanent = true;
+        uint32 chatDaysKept = 90;
+        uint32 eventsDaysKept = 365;
     };
 
     Settings settings;
@@ -55,6 +64,9 @@ namespace
 
     std::mutex onlineLock;
     std::unordered_set<uint32> onlinePlayers;
+
+    std::mutex pausedLock;
+    std::unordered_set<uint32> pausedPlayers;
 
     std::mutex spanLock;
     std::unordered_map<uint32, std::unordered_map<uint32, SpanMember>> spans;
@@ -115,8 +127,25 @@ namespace
 
     void Enqueue(Event&& event)
     {
+        {
+            std::lock_guard<std::mutex> guard(pausedLock);
+            if (!RemovePeople(event, pausedPlayers, settings.permanent))
+                return;
+        }
+
         std::lock_guard<std::mutex> guard(queueLock);
         queue.push_back(std::move(event));
+    }
+
+    void DropFromQueue(uint32 low)
+    {
+        std::unordered_set<uint32> const removed{ low };
+        std::lock_guard<std::mutex> guard(queueLock);
+        std::vector<Event> kept;
+        for (Event& event : queue)
+            if (RemovePeople(event, removed, settings.permanent))
+                kept.push_back(std::move(event));
+        queue.swap(kept);
     }
 
     void EnqueueIfShared(Event&& event)
@@ -419,7 +448,7 @@ namespace
         return "'" + text + "'";
     }
 
-    void AppendEvent(CharacterDatabaseTransaction& trans, Event const& event)
+    void AppendEventRows(CharacterDatabaseTransaction& trans, Event const& event)
     {
         trans->Append(Acore::StringFormat("INSERT INTO `journey_event` (`at`, `kind`, `map_id`, `zone_id`, "
             "`instance_id`, `ref`, `value`, `text`, `keep`) VALUES (FROM_UNIXTIME({}), {}, {}, {}, {}, {}, {}, {}, {})",
@@ -435,6 +464,11 @@ namespace
         }
         trans->Append("INSERT INTO `journey_party` (`event_id`, `guid`, `role`, `is_bot`, `name`, `level`) VALUES " +
             party);
+    }
+
+    void AppendEvent(CharacterDatabaseTransaction& trans, Event const& event)
+    {
+        AppendEventRows(trans, event);
 
         char const* firstColumn = FirstTogetherColumn(event.kind);
         std::string const firstTogether = firstColumn ? Acore::StringFormat(" AND `{}` > 0", firstColumn) : "";
@@ -595,6 +629,324 @@ namespace
         LOG_INFO("module.journey", "Journey: {} permanent bots", permanentBots.size());
     }
 
+    void LoadPaused()
+    {
+        std::lock_guard<std::mutex> guard(pausedLock);
+        pausedPlayers.clear();
+        if (QueryResult result = CharacterDatabase.Query("SELECT `guid` FROM `journey_paused`"))
+        {
+            do
+            {
+                pausedPlayers.insert(result->Fetch()[0].Get<uint32>());
+            } while (result->NextRow());
+        }
+    }
+
+    bool SetPaused(uint32 low, bool paused)
+    {
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> guard(pausedLock);
+            changed = paused ? pausedPlayers.insert(low).second : pausedPlayers.erase(low) > 0;
+        }
+
+        if (changed && paused)
+            CharacterDatabase.Execute("INSERT IGNORE INTO `journey_paused` (`guid`, `paused_at`) VALUES ({}, NOW())",
+                low);
+        else if (changed)
+            CharacterDatabase.Execute("DELETE FROM `journey_paused` WHERE `guid` = {}", low);
+
+        return changed;
+    }
+
+    enum class JobKind
+    {
+        Prune,
+        Forget,
+        Deleted,
+    };
+
+    struct Job
+    {
+        JobKind kind = JobKind::Prune;
+        uint32 guid = 0;
+        bool botAccount = false;
+        uint32 chatDaysKept = 0;
+        uint32 eventsDaysKept = 0;
+    };
+
+    std::mutex jobLock;
+    std::condition_variable jobReady;
+    std::deque<Job> jobs;
+    std::atomic<bool> workerStopping{ false };
+    std::thread worker;
+
+    constexpr uint32 FirstChatKind = KindWhisper;
+    constexpr uint32 LastChatKind = KindGuildChat;
+
+    void Submit(Job job)
+    {
+        {
+            std::lock_guard<std::mutex> guard(jobLock);
+            jobs.push_back(job);
+        }
+        jobReady.notify_one();
+    }
+
+    void SubmitPrune()
+    {
+        Job job;
+        job.kind = JobKind::Prune;
+        job.chatDaysKept = settings.chatDaysKept;
+        job.eventsDaysKept = settings.eventsDaysKept;
+        Submit(job);
+    }
+
+    std::vector<uint64> IdsOf(QueryResult result)
+    {
+        std::vector<uint64> ids;
+        if (!result)
+            return ids;
+
+        do
+        {
+            ids.push_back(result->Fetch()[0].Get<uint64>());
+        } while (result->NextRow());
+        return ids;
+    }
+
+    template <class Apply>
+    uint64 InBatches(std::string const& select, Apply apply)
+    {
+        uint64 total = 0;
+        uint64 lastFirst = 0;
+        while (!workerStopping)
+        {
+            std::vector<uint64> const ids = IdsOf(CharacterDatabase.Query(select));
+            if (ids.empty())
+                break;
+
+            if (ids.front() == lastFirst)
+            {
+                LOG_ERROR("module.journey", "Journey: rows from {} were not changed, stopping this pass", lastFirst);
+                break;
+            }
+
+            lastFirst = ids.front();
+            apply(ids);
+            total += ids.size();
+            if (ids.size() < PruneBatchSize)
+                break;
+        }
+
+        return total;
+    }
+
+    void DeleteEvents(std::vector<uint64> const& ids)
+    {
+        for (std::string const& list : IdLists(ids, PruneBatchSize))
+        {
+            CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+            trans->Append("DELETE FROM `journey_party` WHERE `event_id` IN (" + list + ")");
+            trans->Append("DELETE FROM `journey_event` WHERE `id` IN (" + list + ")");
+            CharacterDatabase.DirectCommitTransaction(trans);
+        }
+    }
+
+    std::optional<int64> OldestChatDay(uint32 daysKept)
+    {
+        QueryResult result = CharacterDatabase.Query("SELECT CAST(UNIX_TIMESTAMP(DATE(MIN(`at`))) AS SIGNED) "
+            "FROM `journey_event` WHERE `kind` BETWEEN {} AND {} AND `keep` = 0 AND "
+            "`at` < CURDATE() - INTERVAL {} DAY", FirstChatKind, LastChatKind, daysKept);
+        if (!result || result->Fetch()[0].IsNull())
+            return std::nullopt;
+
+        return result->Fetch()[0].Get<int64>();
+    }
+
+    uint64 FoldDay(int64 dayStart)
+    {
+        QueryResult result = CharacterDatabase.Query("SELECT e.`id`, e.`map_id`, e.`zone_id`, p.`guid`, p.`role`, "
+            "p.`is_bot`, p.`name`, p.`level` FROM `journey_event` e "
+            "LEFT JOIN `journey_party` p ON p.`event_id` = e.`id` "
+            "WHERE e.`kind` BETWEEN {} AND {} AND e.`keep` = 0 AND e.`at` >= FROM_UNIXTIME({}) AND "
+            "e.`at` < FROM_UNIXTIME({}) + INTERVAL 1 DAY ORDER BY e.`id`", FirstChatKind, LastChatKind, dayStart,
+            dayStart);
+        if (!result)
+            return 0;
+
+        std::vector<ChatLine> lines;
+        std::vector<uint64> ids;
+        do
+        {
+            Field* fields = result->Fetch();
+            ChatLine line;
+            line.eventId = fields[0].Get<uint64>();
+            line.mapId = fields[1].Get<uint16>();
+            line.zoneId = fields[2].Get<uint16>();
+            if (!fields[3].IsNull())
+            {
+                Person person;
+                person.guid = fields[3].Get<uint32>();
+                person.role = fields[4].Get<uint8>();
+                person.isBot = fields[5].Get<uint8>() != 0;
+                person.name = fields[6].Get<std::string>();
+                person.level = fields[7].Get<uint8>();
+                line.person = std::move(person);
+            }
+
+            if (ids.empty() || ids.back() != line.eventId)
+                ids.push_back(line.eventId);
+            lines.push_back(std::move(line));
+        } while (result->NextRow());
+
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        for (Event const& day : FoldChatDay(lines, dayStart))
+            AppendEventRows(trans, day);
+        for (std::string const& list : IdLists(ids, PruneBatchSize))
+        {
+            trans->Append("DELETE FROM `journey_party` WHERE `event_id` IN (" + list + ")");
+            trans->Append("DELETE FROM `journey_event` WHERE `id` IN (" + list + ")");
+        }
+        CharacterDatabase.DirectCommitTransaction(trans);
+        return ids.size();
+    }
+
+    uint64 FoldOldChat(uint32 daysKept)
+    {
+        uint64 folded = 0;
+        std::optional<int64> previous;
+        while (!workerStopping)
+        {
+            std::optional<int64> const day = OldestChatDay(daysKept);
+            if (!day)
+                break;
+
+            if (previous == day)
+            {
+                LOG_ERROR("module.journey", "Journey: chat of day {} was not folded, stopping this pass", *day);
+                break;
+            }
+
+            previous = day;
+            folded += FoldDay(*day);
+        }
+
+        return folded;
+    }
+
+    void Prune(Job const& job)
+    {
+        uint64 deleted = 0;
+        uint64 folded = 0;
+        uint64 cleared = 0;
+        if (job.eventsDaysKept)
+        {
+            deleted = InBatches(Acore::StringFormat("SELECT `id` FROM `journey_event` WHERE `keep` = 0 AND "
+                "`at` < CURDATE() - INTERVAL {} DAY ORDER BY `id` LIMIT {}", job.eventsDaysKept, PruneBatchSize),
+                DeleteEvents);
+        }
+
+        if (job.chatDaysKept)
+        {
+            folded = FoldOldChat(job.chatDaysKept);
+            cleared = InBatches(Acore::StringFormat("SELECT `id` FROM `journey_event` WHERE `kind` BETWEEN {} AND {} "
+                "AND `keep` = 1 AND `text` IS NOT NULL AND `at` < CURDATE() - INTERVAL {} DAY ORDER BY `id` LIMIT {}",
+                FirstChatKind, LastChatKind, job.chatDaysKept, PruneBatchSize), [](std::vector<uint64> const& ids)
+                {
+                    for (std::string const& list : IdLists(ids, PruneBatchSize))
+                        CharacterDatabase.DirectExecute("UPDATE `journey_event` SET `text` = NULL WHERE `id` IN (" +
+                            list + ")");
+                });
+        }
+
+        LOG_INFO("module.journey", "Journey prune: {} old events deleted, {} chat lines folded into chat days, "
+            "{} kept lines lost their text", deleted, folded, cleared);
+    }
+
+    void Forget(uint32 low)
+    {
+        uint64 const events = InBatches(Acore::StringFormat("SELECT `event_id` FROM `journey_party` WHERE `guid` = {} "
+            "ORDER BY `event_id` LIMIT {}", low, PruneBatchSize), [low](std::vector<uint64> const& ids)
+            {
+                for (std::string const& list : IdLists(ids, PruneBatchSize))
+                {
+                    CharacterDatabase.DirectExecute("DELETE FROM `journey_party` WHERE `guid` = " +
+                        std::to_string(low) + " AND `event_id` IN (" + list + ")");
+                    DeleteEvents(IdsOf(CharacterDatabase.Query("SELECT e.`id` FROM `journey_event` e WHERE "
+                        "e.`id` IN (" + list + ") AND NOT EXISTS (SELECT 1 FROM `journey_party` p "
+                        "WHERE p.`event_id` = e.`id` AND p.`is_bot` = 0)")));
+                }
+            });
+
+        CharacterDatabase.DirectExecute("DELETE FROM `journey_pair` WHERE `guid` = {}", low);
+        LOG_INFO("module.journey", "Journey: forgot character {} ({} events it was in)", low, events);
+    }
+
+    void ForgetDeleted(Job const& job)
+    {
+        if (job.botAccount)
+            return;
+
+        if (CharacterDatabase.Query("SELECT 1 FROM `journey_party` WHERE `guid` = {} AND `is_bot` = 1 LIMIT 1",
+                job.guid))
+            return;
+
+        Forget(job.guid);
+    }
+
+    void WorkerLoop()
+    {
+        while (true)
+        {
+            Job job;
+            {
+                std::unique_lock<std::mutex> lock(jobLock);
+                jobReady.wait(lock, [] { return workerStopping || !jobs.empty(); });
+                if (workerStopping)
+                    return;
+
+                job = jobs.front();
+                jobs.pop_front();
+            }
+
+            switch (job.kind)
+            {
+                case JobKind::Prune:
+                    Prune(job);
+                    break;
+                case JobKind::Forget:
+                    Forget(job.guid);
+                    break;
+                case JobKind::Deleted:
+                    ForgetDeleted(job);
+                    break;
+            }
+        }
+    }
+
+    void StartWorker()
+    {
+        if (!worker.joinable())
+            worker = std::thread(WorkerLoop);
+    }
+
+    void StopWorker()
+    {
+        {
+            std::lock_guard<std::mutex> guard(jobLock);
+            workerStopping = true;
+        }
+        jobReady.notify_all();
+        if (worker.joinable())
+            worker.join();
+    }
+
+    int32 LocalDay(std::tm const& local)
+    {
+        return (local.tm_year + 1900) * 1000 + local.tm_yday;
+    }
+
     class CoaJourneyWorld : public WorldScript
     {
     public:
@@ -607,11 +959,15 @@ namespace
             settings.chat = sConfigMgr->GetOption<bool>("Journey.Chat.Enable", true);
             settings.playerWhisperText = sConfigMgr->GetOption<bool>("Journey.Chat.PlayerWhisperText", false);
             settings.permanent = sConfigMgr->GetOption<bool>("Journey.Permanent.Enable", true);
+            settings.chatDaysKept = sConfigMgr->GetOption<uint32>("Journey.Chat.DaysKept", 90);
+            settings.eventsDaysKept = sConfigMgr->GetOption<uint32>("Journey.Events.DaysKept", 365);
         }
 
         void OnStartup() override
         {
             LoadPermanentBots();
+            LoadPaused();
+            StartWorker();
         }
 
         void OnUpdate(uint32 diff) override
@@ -630,6 +986,7 @@ namespace
                 _sinceFlush = 0;
                 CloseQuests(false);
                 Flush(false);
+                PruneIfDue();
             }
 
             if (_sinceReport >= ReportIntervalMs)
@@ -643,15 +1000,30 @@ namespace
 
         void OnShutdown() override
         {
+            StopWorker();
             EndAllSpans();
             CloseQuests(true);
             Flush(true);
         }
 
     private:
+        void PruneIfDue()
+        {
+            if (!settings.chatDaysKept && !settings.eventsDaysKept)
+                return;
+
+            std::tm const local = Acore::Time::TimeBreakdown(Now());
+            if (!IsPruneDue(local.tm_hour, LocalDay(local), _lastPrunedDay))
+                return;
+
+            _lastPrunedDay = LocalDay(local);
+            SubmitPrune();
+        }
+
         static constexpr uint32 ReportIntervalMs = 10 * 60 * 1000;
         uint32 _sinceFlush = 0;
         uint32 _sinceReport = 0;
+        int32 _lastPrunedDay = 0;
     };
 
     class CoaJourneyPlayer : public PlayerScript
@@ -660,7 +1032,30 @@ namespace
         CoaJourneyPlayer() : PlayerScript("CoaJourneyPlayer", { PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_LOGOUT,
             PLAYERHOOK_ON_AFTER_CHAT, PLAYERHOOK_ON_AFTER_PRIVATE_CHAT, PLAYERHOOK_ON_AFTER_GROUP_CHAT,
             PLAYERHOOK_ON_AFTER_GUILD_CHAT, PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_DUEL_END,
-            PLAYERHOOK_ON_PLAYER_RESURRECT, PLAYERHOOK_ON_TRADE_COMPLETE }) { }
+            PLAYERHOOK_ON_PLAYER_RESURRECT, PLAYERHOOK_ON_TRADE_COMPLETE, PLAYERHOOK_ON_DELETE_FROM_DB }) { }
+
+        void OnPlayerDeleteFromDB(CharacterDatabaseTransaction trans, uint32 low) override
+        {
+            trans->Append("DELETE FROM `journey_paused` WHERE `guid` = {}", low);
+            {
+                std::lock_guard<std::mutex> guard(pausedLock);
+                pausedPlayers.erase(low);
+            }
+
+            Job job;
+            job.kind = JobKind::Deleted;
+            job.guid = low;
+            if (CharacterCacheEntry const* cached = sCharacterCache->GetCharacterCacheByGuid(
+                    ObjectGuid::Create<HighGuid::Player>(low)))
+            {
+                std::lock_guard<std::mutex> guard(botAccountLock);
+                job.botAccount = botAccounts.count(cached->AccountId) > 0;
+            }
+
+            if (!job.botAccount)
+                DropFromQueue(low);
+            Submit(job);
+        }
 
         void OnPlayerLogin(Player* player) override
         {
@@ -861,6 +1256,69 @@ namespace
         }
     };
 
+    class CoaJourneyCommands : public CommandScript
+    {
+    public:
+        CoaJourneyCommands() : CommandScript("CoaJourneyCommands") { }
+
+        Acore::ChatCommands::ChatCommandTable GetCommands() const override
+        {
+            using namespace Acore::ChatCommands;
+            static ChatCommandTable journeyCommands =
+            {
+                { "pause", HandlePause, SEC_PLAYER, Console::No },
+                { "resume", HandleResume, SEC_PLAYER, Console::No },
+                { "forget", HandleForget, SEC_PLAYER, Console::No },
+                { "prune", HandlePrune, SEC_ADMINISTRATOR, Console::Yes },
+            };
+            static ChatCommandTable commands = { { "journey", journeyCommands } };
+            return commands;
+        }
+
+        static bool HandlePause(ChatHandler* handler)
+        {
+            uint32 const low = handler->GetSession()->GetPlayer()->GetGUID().GetCounter();
+            handler->SendSysMessage(SetPaused(low, true) ?
+                "Your journey is paused. Nothing this character does is recorded until you type .journey resume." :
+                "Your journey is already paused.");
+            return true;
+        }
+
+        static bool HandleResume(ChatHandler* handler)
+        {
+            uint32 const low = handler->GetSession()->GetPlayer()->GetGUID().GetCounter();
+            handler->SendSysMessage(SetPaused(low, false) ? "Your journey is recording again." :
+                "Your journey was not paused.");
+            return true;
+        }
+
+        static bool HandleForget(ChatHandler* handler, Optional<std::string> confirm)
+        {
+            if (!confirm || *confirm != "confirm")
+            {
+                handler->SendSysMessage("This deletes this character's journey: who you met and what you did together. "
+                    "Other people keep their own record of meeting you. Type .journey forget confirm to do it.");
+                return true;
+            }
+
+            Job job;
+            job.kind = JobKind::Forget;
+            job.guid = handler->GetSession()->GetPlayer()->GetGUID().GetCounter();
+            DropFromQueue(job.guid);
+            Submit(job);
+            handler->SendSysMessage("Your journey is being deleted. New things you do are still recorded unless you "
+                "type .journey pause.");
+            return true;
+        }
+
+        static bool HandlePrune(ChatHandler* handler)
+        {
+            SubmitPrune();
+            handler->SendSysMessage("Journey prune started. The server log says what it removed.");
+            return true;
+        }
+    };
+
     class CoaJourneyPlayerbot : public PlayerbotScript
     {
     public:
@@ -887,4 +1345,5 @@ void AddSC_coa_journey()
     new CoaJourneyGlobal();
     new CoaJourneyGuild();
     new CoaJourneyPlayerbot();
+    new CoaJourneyCommands();
 }

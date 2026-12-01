@@ -29,6 +29,25 @@ Journey.Chat.Enable = 1
 Journey.Chat.PlayerWhisperText = 0
 
 #
+#    Journey.Chat.DaysKept
+#        Description: Days a chat line is kept word for word. After that, each day's lines between two people become
+#                     one "chat day" row with the line count and no words. A "first met" line stays, without its words.
+#                     The daily prune runs at 05:00 server time, or with .journey prune.
+#        Default:     90
+#                     0 - (Keep chat lines for good)
+
+Journey.Chat.DaysKept = 90
+
+#
+#    Journey.Events.DaysKept
+#        Description: Days any other event (and a chat day) is kept. Milestones (first met, first dungeon together,
+#                     trades, gifts, duels, resurrections, guild joins and leaves) and the totals per pair stay for good.
+#        Default:     365
+#                     0 - (Keep events for good)
+
+Journey.Events.DaysKept = 365
+
+#
 #    Journey.Permanent.Enable
 #        Description: Also record group time between bots when one of them is in playerbots_permanent_bots.
 #                     Their chat with each other is never recorded.

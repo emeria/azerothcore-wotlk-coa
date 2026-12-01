@@ -358,3 +358,144 @@ TEST(CoaJourney, ALateTurnInStartsItsOwnWindow)
     EXPECT_EQ(closed[0].people.size(), 2u);
     EXPECT_EQ(closed[0].at, 161);
 }
+
+namespace
+{
+    void AddLine(std::vector<ChatLine>& lines, uint64_t eventId, std::vector<Person> const& people)
+    {
+        for (Person const& person : people)
+            lines.push_back({ eventId, 1, 12, person });
+    }
+
+    Event const* DayBetween(std::vector<Event> const& days, uint32_t a, uint32_t b)
+    {
+        for (Event const& day : days)
+            if (day.people.size() == 2 && ((day.people[0].guid == a && day.people[1].guid == b) ||
+                (day.people[0].guid == b && day.people[1].guid == a)))
+                return &day;
+        return nullptr;
+    }
+}
+
+TEST(CoaJourney, ChatLinesFoldIntoOneChatDayPerPair)
+{
+    std::vector<ChatLine> lines;
+    AddLine(lines, 10, { Real(1, RoleDidIt), Bot(2, RoleTarget) });
+    AddLine(lines, 11, { Bot(2, RoleDidIt), Real(1, RoleTarget) });
+    AddLine(lines, 12, { Real(1, RoleDidIt), Bot(2), Bot(3), Real(4) });
+    AddLine(lines, 13, { Bot(3, RoleDidIt), Bot(2), Real(1) });
+
+    std::vector<Event> const days = FoldChatDay(lines, 86400);
+
+    Event const* withTwo = DayBetween(days, 1, 2);
+    ASSERT_NE(withTwo, nullptr);
+    EXPECT_EQ(withTwo->kind, KindChatDay);
+    EXPECT_EQ(withTwo->value, 3u);
+    EXPECT_EQ(withTwo->at, 86400);
+    EXPECT_FALSE(withTwo->text);
+    EXPECT_FALSE(withTwo->keep);
+    EXPECT_TRUE(withTwo->pairs.empty());
+    EXPECT_EQ(withTwo->people[0].role, RoleTookPart);
+    EXPECT_EQ(withTwo->people[1].role, RoleTookPart);
+
+    ASSERT_NE(DayBetween(days, 1, 3), nullptr);
+    EXPECT_EQ(DayBetween(days, 1, 3)->value, 2u);
+    ASSERT_NE(DayBetween(days, 1, 4), nullptr);
+    EXPECT_EQ(DayBetween(days, 1, 4)->value, 1u);
+
+    EXPECT_EQ(DayBetween(days, 2, 3), nullptr);
+    EXPECT_EQ(DayBetween(days, 2, 4), nullptr);
+    EXPECT_EQ(DayBetween(days, 3, 4), nullptr);
+    EXPECT_EQ(days.size(), 3u);
+}
+
+TEST(CoaJourney, AChatLineWithoutPeopleFoldsIntoNothing)
+{
+    std::vector<ChatLine> lines;
+    lines.push_back({ 20, 0, 0, std::nullopt });
+    AddLine(lines, 21, { Real(1, RoleDidIt), Real(5, RoleTarget) });
+
+    std::vector<Event> const days = FoldChatDay(lines, 0);
+    ASSERT_EQ(days.size(), 1u);
+    EXPECT_EQ(days[0].value, 1u);
+    EXPECT_EQ(days[0].zoneId, 12u);
+}
+
+TEST(CoaJourney, AChatDayKeepsTheLatestNameAndLevel)
+{
+    std::vector<ChatLine> lines;
+    Person early = Bot(2, RoleTarget);
+    early.level = 14;
+    Person late = Bot(2, RoleTarget);
+    late.level = 15;
+    late.name = "Grimtusk";
+    AddLine(lines, 30, { Real(1, RoleDidIt), early });
+    AddLine(lines, 31, { Real(1, RoleDidIt), late });
+
+    std::vector<Event> const days = FoldChatDay(lines, 0);
+    ASSERT_EQ(days.size(), 1u);
+    EXPECT_EQ(days[0].people[1].level, 15u);
+    EXPECT_EQ(days[0].people[1].name, "Grimtusk");
+}
+
+TEST(CoaJourney, APausedSpeakerDropsTheChatLine)
+{
+    Event event = ChatEvent(KindParty, { Real(1, RoleDidIt), Bot(2), Real(3) });
+    EXPECT_FALSE(RemovePeople(event, { 1 }, true));
+}
+
+TEST(CoaJourney, APausedListenerLeavesTheLineWithoutThem)
+{
+    Event event = ChatEvent(KindParty, { Real(1, RoleDidIt), Bot(2), Real(3) });
+    ASSERT_TRUE(RemovePeople(event, { 3 }, true));
+    ASSERT_EQ(event.people.size(), 2u);
+    for (PairDelta const& pair : event.pairs)
+    {
+        EXPECT_NE(event.people[pair.owner].guid, 3u);
+        EXPECT_NE(event.people[pair.other].guid, 3u);
+        EXPECT_LT(pair.owner, event.people.size());
+        EXPECT_LT(pair.other, event.people.size());
+    }
+    EXPECT_NE(PairOf(event, 1, 2), nullptr);
+}
+
+TEST(CoaJourney, APausedPlayerLeavesNoTwoPersonEvent)
+{
+    std::optional<Event> duel = DuelEvent(Real(1), Bot(2), DuelEndWon, 0, true);
+    ASSERT_TRUE(duel);
+    EXPECT_FALSE(RemovePeople(*duel, { 1 }, true));
+
+    Event group = Together(KindBossKilled, { Real(1), Bot(2), Bot(3) }, 0, 0, 0, true);
+    EXPECT_FALSE(RemovePeople(group, { 1 }, true));
+}
+
+TEST(CoaJourney, NobodyPausedLeavesTheEventAsItWas)
+{
+    Event event = Together(KindBossKilled, { Real(1), Bot(2), Real(3) }, 0, 0, 0, true);
+    std::size_t const pairs = event.pairs.size();
+    EXPECT_TRUE(RemovePeople(event, {}, true));
+    EXPECT_TRUE(RemovePeople(event, { 9 }, true));
+    EXPECT_EQ(event.people.size(), 3u);
+    EXPECT_EQ(event.pairs.size(), pairs);
+}
+
+TEST(CoaJourney, ThePruneRunsOnceADayFromFiveInTheMorning)
+{
+    EXPECT_FALSE(IsPruneDue(4, 2026335, 2026334));
+    EXPECT_TRUE(IsPruneDue(5, 2026335, 2026334));
+    EXPECT_FALSE(IsPruneDue(6, 2026335, 2026335));
+    EXPECT_TRUE(IsPruneDue(23, 2026335, 0));
+}
+
+TEST(CoaJourney, IdListsSplitIntoBatches)
+{
+    std::vector<uint64_t> ids;
+    for (uint64_t id = 1; id <= 7; ++id)
+        ids.push_back(id);
+
+    std::vector<std::string> const lists = IdLists(ids, 3);
+    ASSERT_EQ(lists.size(), 3u);
+    EXPECT_EQ(lists[0], "1,2,3");
+    EXPECT_EQ(lists[2], "7");
+    EXPECT_TRUE(IdLists({}, 3).empty());
+}

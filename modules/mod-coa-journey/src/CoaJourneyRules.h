@@ -4,8 +4,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace CoaJourney
@@ -29,6 +32,7 @@ namespace CoaJourney
         KindGuildJoined = 30,
         KindGuildLeft = 31,
         KindGuildRank = 32,
+        KindChatDay = 40,
     };
 
     enum DuelEnd : uint8_t
@@ -59,6 +63,8 @@ namespace CoaJourney
     constexpr uint32_t FlushIntervalMs = 10000;
     constexpr std::size_t FlushQueueSize = 200;
     constexpr std::size_t TextMaxBytes = 255;
+    constexpr std::size_t PruneBatchSize = 5000;
+    constexpr int PruneHour = 5;
 
     struct Person
     {
@@ -118,6 +124,14 @@ namespace CoaJourney
         Person person;
         uint32_t money = 0;
         uint8_t items = 0;
+    };
+
+    struct ChatLine
+    {
+        uint64_t eventId = 0;
+        uint16_t mapId = 0;
+        uint16_t zoneId = 0;
+        std::optional<Person> person;
     };
 
     inline bool IsChat(uint8_t kind)
@@ -464,6 +478,133 @@ namespace CoaJourney
         }
 
         return event;
+    }
+
+    inline bool RemovePeople(Event& event, std::unordered_set<uint32_t> const& removed, bool permanentEnabled)
+    {
+        if (removed.empty())
+            return true;
+
+        std::size_t const gone = event.people.size();
+        std::vector<std::size_t> slot(event.people.size(), gone);
+        std::vector<Person> kept;
+        for (std::size_t index = 0; index < event.people.size(); ++index)
+        {
+            Person const& person = event.people[index];
+            if (!removed.count(person.guid))
+            {
+                slot[index] = kept.size();
+                kept.push_back(person);
+            }
+            else if (IsChat(event.kind) && person.role == RoleDidIt)
+                return false;
+        }
+
+        if (kept.size() == event.people.size())
+            return true;
+
+        std::vector<PairDelta> pairs;
+        for (PairDelta pair : event.pairs)
+        {
+            if (slot[pair.owner] == gone || slot[pair.other] == gone)
+                continue;
+
+            pair.owner = slot[pair.owner];
+            pair.other = slot[pair.other];
+            pairs.push_back(pair);
+        }
+
+        event.people = std::move(kept);
+        event.pairs = std::move(pairs);
+        return ShouldRecord(event, permanentEnabled);
+    }
+
+    inline bool IsPruneDue(int localHour, int32_t localDay, int32_t lastPrunedDay)
+    {
+        return localHour >= PruneHour && localDay != lastPrunedDay;
+    }
+
+    inline std::vector<Event> FoldChatDay(std::vector<ChatLine> const& lines, int64_t dayStart)
+    {
+        struct Fold
+        {
+            Person low;
+            Person high;
+            uint16_t mapId = 0;
+            uint16_t zoneId = 0;
+            uint32_t lines = 0;
+        };
+
+        std::map<std::pair<uint32_t, uint32_t>, Fold> folds;
+        auto foldLine = [&folds](std::vector<Person> const& people, uint16_t mapId, uint16_t zoneId)
+        {
+            for (std::size_t a = 0; a < people.size(); ++a)
+            {
+                for (std::size_t b = a + 1; b < people.size(); ++b)
+                {
+                    Person const& first = people[a];
+                    Person const& second = people[b];
+                    bool const spoken = first.role == RoleDidIt || second.role == RoleDidIt;
+                    bool const withPlayer = !first.isBot || !second.isBot;
+                    if (!spoken || !withPlayer || first.guid == second.guid)
+                        continue;
+
+                    bool const firstLow = first.guid < second.guid;
+                    Fold& fold = folds[{ firstLow ? first.guid : second.guid, firstLow ? second.guid : first.guid }];
+                    fold.low = firstLow ? first : second;
+                    fold.high = firstLow ? second : first;
+                    fold.mapId = mapId;
+                    fold.zoneId = zoneId;
+                    ++fold.lines;
+                }
+            }
+        };
+
+        std::vector<Person> people;
+        for (std::size_t index = 0; index < lines.size(); ++index)
+        {
+            if (lines[index].person)
+                people.push_back(*lines[index].person);
+
+            bool const lastOfEvent = index + 1 == lines.size() || lines[index + 1].eventId != lines[index].eventId;
+            if (!lastOfEvent)
+                continue;
+
+            foldLine(people, lines[index].mapId, lines[index].zoneId);
+            people.clear();
+        }
+
+        std::vector<Event> days;
+        for (auto& [key, fold] : folds)
+        {
+            Event day;
+            day.at = dayStart;
+            day.kind = KindChatDay;
+            day.mapId = fold.mapId;
+            day.zoneId = fold.zoneId;
+            day.value = fold.lines;
+            fold.low.role = RoleTookPart;
+            fold.high.role = RoleTookPart;
+            day.people = { fold.low, fold.high };
+            days.push_back(std::move(day));
+        }
+
+        return days;
+    }
+
+    inline std::vector<std::string> IdLists(std::vector<uint64_t> const& ids, std::size_t batchSize)
+    {
+        std::vector<std::string> lists;
+        for (std::size_t start = 0; start < ids.size(); start += batchSize)
+        {
+            std::string list;
+            std::size_t const end = std::min(ids.size(), start + batchSize);
+            for (std::size_t index = start; index < end; ++index)
+                list += (list.empty() ? "" : ",") + std::to_string(ids[index]);
+            lists.push_back(std::move(list));
+        }
+
+        return lists;
     }
 }
 

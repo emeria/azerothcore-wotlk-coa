@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS `journey_paused` (
+  `guid` INT UNSIGNED NOT NULL,
+  `paused_at` DATETIME NOT NULL,
+  PRIMARY KEY (`guid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
