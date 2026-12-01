@@ -97,6 +97,7 @@ void AddSC_CoADungeonSpoils();
 void AddSC_CoADungeonLoot();
 void AddSC_CoADungeonTuning();
 void AddSC_CoAHideSlots();
+void AddSC_CoAMaxBags();
 void AddSC_CoAGuardLevel();
 void AddSC_CoATestZoneBonus();
 void AddSC_AscensionBazaarTokenCap();
@@ -931,6 +932,7 @@ void AddCoAScripts()
     AddSC_CoADungeonSpoils();
     AddSC_CoADungeonTuning();
     AddSC_CoAHideSlots();
+    AddSC_CoAMaxBags();
     AddSC_CoAGuardLevel();
     AddSC_CoATestZoneBonus();
     AddSC_AscensionBazaarTokenCap();
