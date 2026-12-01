@@ -113,7 +113,9 @@
 #include "WorldStatePackets.h"
 #include <cmath>
 #include <limits>
+#include <mutex>
 #include <queue>
+#include <unordered_set>
 
 /// @todo: this import is not necessary for compilation and marked as unused by the IDE
 //  however, for some reasons removing it would cause a damn linking issue
@@ -6331,7 +6333,18 @@ void Player::CheckAreaExploreAndOutdoor()
 
     if (offset >= PLAYER_EXPLORED_ZONES_SIZE)
     {
-        LOG_ERROR("entities.player", "Wrong area flag {} in map data for (X: {} Y: {}) point to field PLAYER_EXPLORED_ZONES_1 + {} ( {} must be < {} ).", areaEntry->flags, GetPositionX(), GetPositionY(), offset, offset, PLAYER_EXPLORED_ZONES_SIZE);
+        // CoA areas have explore flags past the 3.3.5 field range and this runs on every
+        // update, so log each area once per worldserver run. Maps update on several threads.
+        static std::mutex loggedMutex;
+        static std::unordered_set<uint32> loggedAreas;
+        bool firstTime;
+        {
+            std::lock_guard<std::mutex> lock(loggedMutex);
+            firstTime = loggedAreas.insert(areaId).second;
+        }
+        if (firstTime)
+            LOG_ERROR("entities.player", "Wrong area flag: area {} has exploreFlag {}, which points to PLAYER_EXPLORED_ZONES_1 + {} ({} must be < {}). First seen on map {} at (X: {} Y: {}); logged once per area.",
+                areaId, areaEntry->exploreFlag, offset, offset, PLAYER_EXPLORED_ZONES_SIZE, GetMapId(), GetPositionX(), GetPositionY());
         return;
     }
 
