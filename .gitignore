@@ -158,6 +158,7 @@ __pycache__/
 !/modules/mod-ah-bot-plus/
 !/modules/mod-coa-legendary-items/
 !/modules/mod-ethereal-bazaar/
+!/modules/mod-coa-journey/
 
 # Local Manastorm test runtime and duplicate client staging copies
 /ManastormTestRepack/

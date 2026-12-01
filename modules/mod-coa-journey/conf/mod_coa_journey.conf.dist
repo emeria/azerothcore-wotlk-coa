@@ -1,0 +1,38 @@
+[worldserver]
+
+########################################
+# Journey: a lasting record of who a player met, talked to and grouped with
+########################################
+#
+#    Journey.Enable
+#        Description: Record chat and group time with real players into journey_event, journey_party and
+#                     journey_pair (characters database).
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+Journey.Enable = 0
+
+#
+#    Journey.Chat.Enable
+#        Description: Record whispers, say, yell, party, raid and guild lines that a real player sent or heard.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+
+Journey.Chat.Enable = 1
+
+#
+#    Journey.Chat.PlayerWhisperText
+#        Description: Keep the words of a whisper between two real players. Off, the row only says they talked.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+Journey.Chat.PlayerWhisperText = 0
+
+#
+#    Journey.Permanent.Enable
+#        Description: Also record group time between bots when one of them is in playerbots_permanent_bots.
+#                     Their chat with each other is never recorded.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled)
+
+Journey.Permanent.Enable = 1

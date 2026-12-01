@@ -958,6 +958,13 @@ void ScriptMgr::OnPlayerAfterSendMail(Player* player, ObjectGuid receiverGuid, u
         mailId, subject, body));
 }
 
+void ScriptMgr::OnPlayerTradeComplete(Player* player, Player* trader, uint32 playerMoney, uint32 traderMoney,
+    uint8 playerItems, uint8 traderItems)
+{
+    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_TRADE_COMPLETE,
+        script->OnPlayerTradeComplete(player, trader, playerMoney, traderMoney, playerItems, traderItems));
+}
+
 void ScriptMgr::OnPlayerLearnTalents(Player* player, uint32 talentId, uint32 talentRank, uint32 spellid)
 {
     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_PLAYER_LEARN_TALENTS, script->OnPlayerLearnTalents(player, talentId, talentRank, spellid));

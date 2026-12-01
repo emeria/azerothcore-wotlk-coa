@@ -1907,6 +1907,7 @@ public:
     void clearResurrectRequestData() { setResurrectRequestData(ObjectGuid::Empty, 0, 0.0f, 0.0f, 0.0f, 0, 0); }
     [[nodiscard]] bool isResurrectRequestedBy(ObjectGuid guid) const { return m_resurrectGUID && m_resurrectGUID == guid; }
     [[nodiscard]] bool isResurrectRequested() const { return m_resurrectGUID; }
+    [[nodiscard]] ObjectGuid GetResurrectRequestGuid() const { return m_resurrectGUID; }
     void ResurectUsingRequestData();
 
     [[nodiscard]] uint8 getCinematic() const
