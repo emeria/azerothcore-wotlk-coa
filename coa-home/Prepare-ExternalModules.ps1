@@ -8,7 +8,7 @@
 # checkout must be at the pinned commit, the patch must match its SHA-256, and a
 # checkout that already has changes must hold exactly that patch.
 #
-# -Stable is for the one permanent build (the primary clone and its build folder): each repo
+# -Stable is for the build queue's source tree (C:\wow-server\coa\queue-source, coa-home-server#299): each repo
 # lives in <SrcRoot>\<repo>-stable and is moved to the pinned commit in place. Git then rewrites
 # only the files that differ, so the next build recompiles those and not the whole module, which
 # a new <repo>-<sha8> folder forces on every pin change. Don't use it from a chat's own worktree:
