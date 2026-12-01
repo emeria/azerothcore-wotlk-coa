@@ -45,7 +45,7 @@ a resurrection from `Player::GetResurrectRequestGuid`, both added to the core fo
 
 ## Tables
 
-In the characters database (`data/sql/db-characters`):
+In the characters database (`data/sql/updates/pending_db_characters/rev_20261201_00_journey_tables.sql`):
 
 - `journey_event`: one row per happening. `keep = 1` marks the first event between two people, the first
   dungeon cleared together, and every trade, gift, duel, resurrection, guild join and guild leave.
