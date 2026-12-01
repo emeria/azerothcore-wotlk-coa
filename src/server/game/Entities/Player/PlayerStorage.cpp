@@ -6978,6 +6978,17 @@ bool Player::Satisfy(DungeonProgressionRequirements const* ar, uint32 target_map
             if (maxLevel && GetLevel() > maxLevel)
                 LevelMax = maxLevel;
         }
+        else if (mapEntry->IsRaid() && sConfigMgr->GetOption<bool>("Raids.EnforceLowestLevel", true, false))
+        {
+            // Instance.IgnoreLevel opens every door, but a raid keeps its lowest level (coa-home-server#150).
+            // The floor is the raid's level in the finder data, or the access requirement's for a raid
+            // the finder doesn't list.
+            uint8 minLevel = ar->levelMin;
+            if (LFGDungeonEntry const* lfgEntry = GetLFGDungeon(target_map, target_difficulty))
+                minLevel = uint8(lfgEntry->MinLevel);
+            if (minLevel && GetLevel() < minLevel)
+                LevelMin = minLevel;
+        }
 
         if (sDisableMgr->IsDisabledFor(DISABLE_TYPE_MAP, target_map, this))
         {

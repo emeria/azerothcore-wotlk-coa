@@ -504,8 +504,10 @@ namespace lfg
         float avgItemLevel = player->GetAverageItemLevelForDF();
 
         // A character above a dungeon's level range can still queue for it by name (coa-home-server#141).
-        // Raids and the random queues keep their upper bound.
+        // Raids.NoUpperLevel does the same for raids in the raid browser (coa-home-server#150).
+        // The random queues keep their upper bound.
         bool const noUpperLevel = sConfigMgr->GetOption<bool>("DungeonFinder.NoUpperLevel", true, false);
+        bool const raidNoUpperLevel = sConfigMgr->GetOption<bool>("Raids.NoUpperLevel", true, false);
 
         for (LfgDungeonSet::const_iterator it = dungeons.begin(); it != dungeons.end(); ++it)
         {
@@ -520,7 +522,8 @@ namespace lfg
             sScriptMgr->OnResolveDungeonAccessLevels(player, dungeon->map,
                 Difficulty(dungeon->difficulty), minLevel, maxLevel);
 
-            bool const openAbove = noUpperLevel && (dungeon->type == LFG_TYPE_DUNGEON || dungeon->type == LFG_TYPE_HEROIC);
+            bool const openAbove = (noUpperLevel && (dungeon->type == LFG_TYPE_DUNGEON || dungeon->type == LFG_TYPE_HEROIC))
+                || (raidNoUpperLevel && dungeon->type == LFG_TYPE_RAID);
 
             uint32 lockData = 0;
 
