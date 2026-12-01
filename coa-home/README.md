@@ -7,7 +7,7 @@ Build files for the `home` branch: the server that runs at home, built from this
 - `Prepare-ExternalModules.ps1`: fetches each pinned repo into `C:\wow-server\coa\src\<repo>-<sha8>`, applies its patch, and joins it into `modules\` with a junction. With `-Stable` (the build queue's source tree only) each repo lives in `<repo>-stable` and is moved to the pinned commit in place, so a pin change recompiles only the files that differ.
 - `Configure-HomeBuild.ps1`: configures a build with the flags from `.github/workflows/coa-bots-build.yml`, using the Ninja Multi-Config generator (`-Generator 'Visual Studio 17 2022'` for the old setup).
 - `VsEnv.ps1`: loads the Visual Studio compiler environment and finds `ninja.exe` for the two scripts above and below.
-- `Build-Home.ps1`: builds it. While worldserver is running it builds at below-normal priority with half the cores (`-Jobs` sets the cap), so the live world keeps its tick rate; with the server stopped it builds at full speed. `-FullSpeed` skips the cap, `-DryRun` prints the command. It builds only for the build queue or with `-Manual` (see "One build at a time").
+- `Build-Home.ps1`: builds it. While worldserver is running it builds at below-normal priority with half the cores, so the live world keeps its tick rate. An explicit `-Jobs` sets the cap and applies with or without a worldserver, since an uncapped build can run the PC out of memory; with no `-Jobs` and the server stopped it builds at full speed. `-FullSpeed` keeps normal priority and skips the default cap (an explicit `-Jobs` still caps), `-DryRun` prints the command. It builds only for the build queue or with `-Manual` (see "One build at a time").
 
 ## Build
 

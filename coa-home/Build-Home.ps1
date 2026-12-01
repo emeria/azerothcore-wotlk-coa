@@ -1,7 +1,10 @@
 # Builds a configured home build (see Configure-HomeBuild.ps1).
 # The server PC also runs worldserver. An uncapped build runs a compiler on every core and the
 # world drops to ~10 ticks/s (coa-home-server#46). So while worldserver is running, the build
-# runs at below-normal priority with capped parallelism. With the server stopped it runs at full speed.
+# runs at below-normal priority with capped parallelism.
+# An explicit -Jobs caps the compilers whether or not a worldserver runs: with every thread compiling,
+# the PC ran out of memory and powered off with live stopped (2026-12-01). Without -Jobs and with the
+# server stopped, the build runs at full speed.
 # Works with either generator; it reads which one the build folder was configured with.
 #
 # One build at a time on the PC (coa-home-server#110). Builds are started by the build queue watcher
@@ -11,9 +14,10 @@
 param(
     [string]$Build = 'C:\wow-server\coa\build',
     [string]$Config = 'Release',
-    # Compiler processes at once while worldserver runs. Default: half the logical cores.
+    # Compiler processes at once. Passed explicitly, it applies always, with or without a worldserver.
+    # Left out, it applies only while worldserver runs, at half the logical cores.
     [int]$Jobs = [math]::Max(2, [math]::Floor([Environment]::ProcessorCount / 2)),
-    # Full speed even while worldserver runs.
+    # Normal priority and no default cap even while worldserver runs. An explicit -Jobs still caps.
     [switch]$FullSpeed,
     # Build outside the queue watcher. Only when the owner asked for this build.
     [switch]$Manual,
@@ -32,10 +36,12 @@ $generator = ([regex]::Match((Get-Content $cache -Raw), '(?m)^CMAKE_GENERATOR:IN
 $ninja = $generator -like 'Ninja*'
 
 $serverUp = [bool](Get-Process worldserver -ErrorAction SilentlyContinue)
+# $throttle: below-normal priority. $cap: at most $Jobs compilers.
 $throttle = $serverUp -and -not $FullSpeed
+$cap = $throttle -or $PSBoundParameters.ContainsKey('Jobs')
 
 $cmakeArgs = @('--build', $Build, '--config', $Config)
-if ($throttle) {
+if ($cap) {
     if ($ninja) {
         # Ninja runs one pool of compile steps: -j is the number of compilers at once.
         $cmakeArgs += @('--parallel', "$Jobs")
@@ -45,12 +51,14 @@ if ($throttle) {
         $perProject = [math]::Max(1, [math]::Floor($Jobs / 2))
         $cmakeArgs += @('--parallel', '2', '--', '/nr:false', "/p:CL_MPCount=$perProject")
     }
+}
+if ($throttle) {
     Write-Warning "worldserver is running: building at below-normal priority with at most $Jobs compiler processes. Use -FullSpeed to override, or stop the server for a full-speed build."
 } elseif ($serverUp) {
     Write-Warning 'worldserver is running and -FullSpeed is set: the world will lag until the build ends.'
 }
 
-$mode = if ($throttle) { 'throttled' } else { 'full speed' }
+$mode = if ($throttle) { 'throttled' } elseif ($cap) { "normal priority, at most $Jobs compilers" } else { 'full speed' }
 Write-Host "cmake $($cmakeArgs -join ' ')  ($generator, $mode)"
 if ($DryRun) { exit 0 }
 
