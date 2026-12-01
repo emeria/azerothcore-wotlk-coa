@@ -143,6 +143,12 @@ for that candidate. Do not advance the production branch while an automatic rele
 - **The PR body has a `Test:` line** saying what the owner should try in game, and names its issue
   (`Refs emeria/coa-home-server#N`). A step live needs by hand (a setting to choose, module SQL) goes on a line
   starting `Config:`. The build queue copies both lines to the issue.
-- **One batch build** then compiles everything merged since the last one, in the permanent Ninja folder
+- **One batch build** then compiles everything merged since the last one, in the queue's Ninja folder
   (`coa-home/README.md`), and puts it on Emeria Test Realm. The build queue in emeria/coa-home-server (`queue\`)
-  does this 20 minutes after the last merge. Live follows on the owner's go, once per batch.
+  does this 20 minutes after the last merge. Live follows on the owner's go, once per batch. It builds its own
+  worktree of this repo, `C:\wow-server\coa\queue-source`, at the batch commit: never check out, edit or remove it.
+- **Leave the primary clone alone while a build runs.** While `C:\wow-server\coa\build.lock` exists, don't
+  `git pull`, `checkout`, `switch`, `merge` or `reset` in `C:\git\EmeriaProjects\azerothcore-wotlk-coa`, and don't
+  run `coa-home\Prepare-ExternalModules.ps1 -Stable` anywhere: the `-stable` module folders are shared with the
+  queue's build. Work in your own worktree, or wait for the lock to go. On 2026-12-01 two pulls in the primary
+  clone during a build made a batch compile a mix of three commits (emeria/coa-home-server#299).
