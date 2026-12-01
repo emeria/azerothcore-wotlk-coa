@@ -72,6 +72,14 @@ void ScriptMgr::OnPlayerbotPacketSent(Player* player, WorldPacket const* packet)
     });
 }
 
+void ScriptMgr::OnPlayerbotChat(Player* bot, uint32 type, std::string const& msg)
+{
+    ExecuteScript<PlayerbotScript>([&](PlayerbotScript* script)
+    {
+        script->OnPlayerbotChat(bot, type, msg);
+    });
+}
+
 void ScriptMgr::OnPlayerbotUpdate(uint32 diff)
 {
     ExecuteScript<PlayerbotScript>([&](PlayerbotScript* script)
