@@ -589,6 +589,7 @@ public: /* GuildScript */
     void OnGuildBankEvent(Guild* guild, uint8 eventType, uint8 tabId, ObjectGuid::LowType playerGuid, uint32 itemOrMoney, uint16 itemStackCount, uint8 destTabId);
     bool CanGuildSendBankList(Guild const* guild, WorldSession* session, uint8 tabId, bool sendAllSlots);
     bool CanGuildInviteMember(Guild const* guild, Player* inviter, Player* invitee);
+    bool CanGuildCommandAddMember(Guild const* guild, ObjectGuid guid, std::string const& name, uint8 race, std::string& refusal);
 
 public: /* GroupScript */
     void OnGroupAddMember(Group* group, ObjectGuid guid);

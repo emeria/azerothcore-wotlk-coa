@@ -37,6 +37,7 @@ enum GuildHook
     GUILDHOOK_ON_BANK_EVENT,
     GUILDHOOK_CAN_GUILD_SEND_BANK_LIST,
     GUILDHOOK_CAN_GUILD_INVITE_MEMBER,
+    GUILDHOOK_CAN_GUILD_COMMAND_ADD_MEMBER,
     GUILDHOOK_END
 };
 
@@ -84,6 +85,10 @@ public:
     // Called before a guild invitation is sent, after the core's own checks. A script that returns false stops
     // the invitation and tells the inviter why: the core sends nothing.
     [[nodiscard]] virtual bool CanGuildInviteMember(Guild const* /*guild*/, Player* /*inviter*/, Player* /*invitee*/) { return true; }
+
+    // Called before the .guild invite command adds a character, online or offline. A script that returns false stops
+    // it and puts the line to show in `refusal`; the command prints it.
+    [[nodiscard]] virtual bool CanGuildCommandAddMember(Guild const* /*guild*/, ObjectGuid /*guid*/, std::string const& /*name*/, uint8 /*race*/, std::string& /*refusal*/) { return true; }
 };
 
 #endif
