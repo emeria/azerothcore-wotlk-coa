@@ -696,7 +696,6 @@ struct CosmeticPetCategory {
 constexpr uint32 INCARNATION_KIND_FORM = 1;
 constexpr uint32 INCARNATION_KIND_CREATURE = 2;
 constexpr uint32 INCARNATION_KIND_HIDDEN_FORM = 4;
-constexpr ShapeshiftForm FORM_NECROMANCER_LICH = ShapeshiftForm(50);
 
 struct IncarnationCategory {
   uint32 Kind = 0;

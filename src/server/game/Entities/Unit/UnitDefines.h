@@ -100,9 +100,17 @@ enum ShapeshiftForm
     FORM_STEALTH                        = 0x1E,
     FORM_MOONKIN                        = 0x1F,
     FORM_SPIRITOFREDEMPTION             = 0x20,
+    // CoA forms, named after SpellShapeshiftForm.dbc
+    FORM_TOWER_FORMATION                = 0x24,
+    FORM_ASSAULT_FORMATION              = 0x25,
     FORM_TINKER_MECHSUIT                = 0x31,
+    FORM_NECROMANCER_LICH               = 0x32,
     FORM_VENOMANCER_SPIDER              = 0x34,
-    FORM_VENOMANCER_BEETLE              = 0x35
+    FORM_VENOMANCER_BEETLE              = 0x35,
+    FORM_ROTWEAVER                      = 0x36,
+    FORM_DEMON                          = 0x38,
+    FORM_CURSED                         = 0x39,
+    FORM_BEAST                          = 0x3B
 };
 
 enum ShapeshiftFlags
