@@ -1,6 +1,7 @@
 #include "CharacterCache.h"
 #include "Chat.h"
 #include "CommandScript.h"
+#include "CoaJourneyProtocol.h"
 #include "CoaJourneyRules.h"
 #include "Config.h"
 #include "DatabaseEnv.h"
@@ -18,11 +19,13 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerScript.h"
+#include "QueryCallback.h"
 #include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "StringFormat.h"
 #include "Timer.h"
 #include "World.h"
+#include "WorldPacket.h"
 #include "WorldSession.h"
 #include "WorldScript.h"
 #include <algorithm>
@@ -947,6 +950,217 @@ namespace
         return (local.tm_year + 1900) * 1000 + local.tm_yday;
     }
 
+    struct AddonReader
+    {
+        bool querying = false;
+        std::deque<std::string> outbox;
+        Pacer pacer;
+    };
+
+    struct AddonQuery
+    {
+        uint32 guid = 0;
+        Request request;
+    };
+
+    std::mutex addonLock;
+    std::unordered_map<uint32, AddonReader> addonReaders;
+    std::vector<AddonQuery> addonQueries;
+    QueryCallbackProcessor addonCallbacks;
+
+    void QueueRecords(AddonReader& reader, std::vector<std::string> const& records)
+    {
+        for (std::string& message : Pack(records))
+            reader.outbox.push_back(std::move(message));
+    }
+
+    bool ReadAddonRequest(Player* player, std::string const& message)
+    {
+        std::optional<std::string_view> const body = RequestBody(message);
+        if (!body)
+            return false;
+
+        std::optional<Request> const request = ParseRequest(*body);
+        uint32 const low = player->GetGUID().GetCounter();
+        std::lock_guard<std::mutex> guard(addonLock);
+        AddonReader& reader = addonReaders[low];
+        if (!settings.enabled)
+            QueueRecords(reader, { ErrorRecord("off") });
+        else if (!request)
+            QueueRecords(reader, { ErrorRecord("bad") });
+        else if (reader.querying)
+            QueueRecords(reader, { ErrorRecord("busy") });
+        else
+        {
+            reader.querying = true;
+            reader.outbox.clear();
+            addonQueries.push_back({ low, *request });
+        }
+
+        return true;
+    }
+
+    uint8 ClassOf(uint32 low)
+    {
+        CharacterCacheEntry const* cached = sCharacterCache->GetCharacterCacheByGuid(
+            ObjectGuid::Create<HighGuid::Player>(low));
+        return cached ? cached->Class : 0;
+    }
+
+    std::vector<std::string> PairAnswer(Request const& request, QueryResult result)
+    {
+        std::vector<std::string> records;
+        std::size_t rows = 0;
+        if (result)
+        {
+            do
+            {
+                if (++rows > PageSize)
+                    break;
+
+                Field* fields = result->Fetch();
+                PairRow row;
+                row.other = fields[0].Get<uint32>();
+                row.name = fields[1].Get<std::string>();
+                row.classId = ClassOf(row.other);
+                row.firstAt = fields[2].Get<int64>();
+                row.lastAt = fields[3].Get<int64>();
+                row.firstZone = fields[4].Get<uint16>();
+                row.chatLines = fields[5].Get<uint32>();
+                row.groupMinutes = fields[6].Get<uint32>();
+                row.dungeons = fields[7].Get<uint16>();
+                row.bosses = fields[8].Get<uint16>();
+                row.quests = fields[9].Get<uint16>();
+                row.trades = fields[10].Get<uint16>();
+                row.duelsWon = fields[11].Get<uint16>();
+                row.duelsLost = fields[12].Get<uint16>();
+                row.helped = fields[13].Get<uint16>();
+                row.helpedBy = fields[14].Get<uint16>();
+                records.push_back(PairRecord(row));
+            } while (result->NextRow());
+        }
+
+        records.push_back(DoneRecord(request, std::min<std::size_t>(rows, PageSize), rows > PageSize));
+        return records;
+    }
+
+    std::vector<std::string> EventAnswer(Request const& request, QueryResult result)
+    {
+        std::vector<EventRow> events;
+        bool more = false;
+        if (result)
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                uint64 const id = fields[0].Get<uint64>();
+                if (events.empty() || events.back().id != id)
+                {
+                    if (events.size() == PageSize)
+                    {
+                        more = true;
+                        break;
+                    }
+
+                    EventRow row;
+                    row.id = id;
+                    row.at = fields[1].Get<int64>();
+                    row.kind = fields[2].Get<uint8>();
+                    row.zone = fields[3].Get<uint16>();
+                    row.ref = fields[4].Get<uint32>();
+                    row.value = fields[5].Get<uint32>();
+                    if (!fields[6].IsNull())
+                        row.text = fields[6].Get<std::string>();
+                    events.push_back(std::move(row));
+                }
+
+                PartyRow person;
+                person.guid = fields[7].Get<uint32>();
+                person.role = fields[8].Get<uint8>();
+                person.name = fields[9].Get<std::string>();
+                person.level = fields[10].Get<uint8>();
+                person.classId = ClassOf(person.guid);
+                events.back().people.push_back(std::move(person));
+            } while (result->NextRow());
+        }
+
+        std::vector<std::string> records;
+        for (EventRow const& event : events)
+            for (std::string& record : EventRecords(event))
+                records.push_back(std::move(record));
+        records.push_back(DoneRecord(request, events.size(), more));
+        return records;
+    }
+
+    void AnswerAddonQuery(AddonQuery const& query, QueryResult result)
+    {
+        std::vector<std::string> const records = query.request.kind == RequestKind::Pairs ?
+            PairAnswer(query.request, result) : EventAnswer(query.request, result);
+
+        std::lock_guard<std::mutex> guard(addonLock);
+        auto reader = addonReaders.find(query.guid);
+        if (reader == addonReaders.end())
+            return;
+
+        reader->second.querying = false;
+        QueueRecords(reader->second, records);
+    }
+
+    void StartAddonQueries()
+    {
+        std::vector<AddonQuery> queries;
+        {
+            std::lock_guard<std::mutex> guard(addonLock);
+            queries.swap(addonQueries);
+        }
+
+        for (AddonQuery const& query : queries)
+            addonCallbacks.AddCallback(CharacterDatabase.AsyncQuery(RequestQuery(query.guid, query.request))
+                .WithCallback([query](QueryResult result) { AnswerAddonQuery(query, result); }));
+    }
+
+    void SendAddonMessages()
+    {
+        uint32 const now = getMSTime();
+        std::vector<std::pair<uint32, std::string>> due;
+        {
+            std::lock_guard<std::mutex> guard(addonLock);
+            for (auto& [low, reader] : addonReaders)
+            {
+                if (reader.outbox.empty() || !reader.pacer.Ready(now))
+                    continue;
+
+                due.emplace_back(low, std::move(reader.outbox.front()));
+                reader.outbox.pop_front();
+                reader.pacer.Sent(now);
+            }
+        }
+
+        for (auto const& [low, body] : due)
+        {
+            Player* player = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(low));
+            if (!player)
+                continue;
+
+            WorldPacket packet;
+            ChatHandler::BuildChatPacket(packet, CHAT_MSG_WHISPER, LANG_ADDON, player, player, AddonMessage(body));
+            player->SendDirectMessage(&packet);
+        }
+    }
+
+    void ServeAddonReaders()
+    {
+        StartAddonQueries();
+        addonCallbacks.ProcessReadyCallbacks();
+        SendAddonMessages();
+    }
+
+    void ForgetAddonReader(uint32 low)
+    {
+        std::lock_guard<std::mutex> guard(addonLock);
+        addonReaders.erase(low);
+    }
+
     class CoaJourneyWorld : public WorldScript
     {
     public:
@@ -972,6 +1186,7 @@ namespace
 
         void OnUpdate(uint32 diff) override
         {
+            ServeAddonReaders();
             _sinceFlush += diff;
             _sinceReport += diff;
 
@@ -1032,7 +1247,18 @@ namespace
         CoaJourneyPlayer() : PlayerScript("CoaJourneyPlayer", { PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_LOGOUT,
             PLAYERHOOK_ON_AFTER_CHAT, PLAYERHOOK_ON_AFTER_PRIVATE_CHAT, PLAYERHOOK_ON_AFTER_GROUP_CHAT,
             PLAYERHOOK_ON_AFTER_GUILD_CHAT, PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST, PLAYERHOOK_ON_DUEL_END,
-            PLAYERHOOK_ON_PLAYER_RESURRECT, PLAYERHOOK_ON_TRADE_COMPLETE, PLAYERHOOK_ON_DELETE_FROM_DB }) { }
+            PLAYERHOOK_ON_PLAYER_RESURRECT, PLAYERHOOK_ON_TRADE_COMPLETE, PLAYERHOOK_ON_DELETE_FROM_DB,
+            PLAYERHOOK_CAN_PLAYER_USE_PRIVATE_CHAT }) { }
+
+        bool OnPlayerCanUseChat(Player* player, uint32 type, uint32 language, std::string& msg,
+            Player* receiver) override
+        {
+            if (type != CHAT_MSG_WHISPER || language != LANG_ADDON || receiver != player || !player->GetSession() ||
+                player->GetSession()->IsBot())
+                return true;
+
+            return !ReadAddonRequest(player, msg);
+        }
 
         void OnPlayerDeleteFromDB(CharacterDatabaseTransaction trans, uint32 low) override
         {
@@ -1084,6 +1310,7 @@ namespace
                 onlinePlayers.erase(low);
             }
 
+            ForgetAddonReader(low);
             EndMemberSpans(low);
         }
 
