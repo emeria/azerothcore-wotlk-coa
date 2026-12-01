@@ -3733,6 +3733,28 @@ DungeonAccessRequirements.LFGLevelDBCOverride = 0
 DungeonFinder.NoUpperLevel = 1
 
 #
+#    Raids.NoUpperLevel
+#
+#        Description: A character above a raid's level range can still list for that raid in the
+#                     raid browser. The lower bound stays.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled, a raid is locked above its level range)
+
+Raids.NoUpperLevel = 1
+
+#
+#    Raids.EnforceLowestLevel
+#
+#        Description: A raid's door refuses a character below the raid's lowest level, also when
+#                     Instance.IgnoreLevel = 1 opens every other door. The lowest level is the raid's
+#                     minimum level in the finder data (LFGDungeons.dbc), or the access requirement's
+#                     min_level for a raid the finder doesn't list.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled, Instance.IgnoreLevel decides alone)
+
+Raids.EnforceLowestLevel = 1
+
+#
 #    DungeonFinder.CastDeserter
 #
 #        Description: Cast Deserter to player who leave a dungeon prematurely
