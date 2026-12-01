@@ -418,7 +418,7 @@ class spell_ascension_pyromancer_ability : public SpellScript
                        position, std::max(0, GetSpellInfo()->GetDuration()));
             }
         }
-        if (id == 520019 && GetHitUnit())
+        if (id == 520019 && IsInTargetHook() && GetHitUnit())
         {
             PreventHitDefaultEffect(index);
             Unit* target = GetHitUnit();

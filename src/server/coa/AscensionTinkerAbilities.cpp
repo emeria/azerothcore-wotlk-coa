@@ -1,9 +1,11 @@
 /* Copyright (C) 2016+ AzerothCore, GNU AGPL v3. */
 #include "AscensionTinker.h"
 #include "AscensionTinkerData.h"
+#include "AscensionSpecialization.h"
 #include "Creature.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
+#include "Pet.h"
 #include "Player.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
@@ -355,7 +357,7 @@ class spell_ascension_tinker_ability : public SpellScript
         if (Any(GetSpellInfo(),{805372}) && type == SPELL_EFFECT_SCRIPT_EFFECT)
         {
             PreventHitDefaultEffect(index);
-            if (GetHitUnit())
+            if (IsInTargetHook() && GetHitUnit())
                 PetCast(player,GetHitUnit(),805459);
         }
         if (id == 524835 || id == 800349 || id == 801798)
@@ -426,9 +428,28 @@ class spell_ascension_tinker_ability : public SpellScript
         OnHit += SpellHitFn(spell_ascension_tinker_ability::Hit);
     }
 };
+
+// Guardian::InitStatsForLevel only knows the Blizzard pet classes and logs
+// "Unknown type pet" for Tinker pets; keep the type the pet was created with.
+class tinker_pet_type : public PlayerScript
+{
+public:
+    tinker_pet_type() : PlayerScript("tinker_pet_type", {PLAYERHOOK_ON_BEFORE_GUARDIAN_INIT_STATS_FOR_LEVEL}) { }
+
+    void OnPlayerBeforeGuardianInitStatsForLevel(Player* player, Guardian* guardian, CreatureTemplate const*,
+        PetType& petType) override
+    {
+        if (!guardian || !guardian->IsPet() || !UsesAscensionClassMechanics(player, CLASS_TINKER))
+            return;
+        PetType const own = guardian->ToPet()->getPetType();
+        if (own != MAX_PET_TYPE)
+            petType = own;
+    }
+};
 }
 void AddSC_AscensionTinkerAbilities()
 {
     new tinker_spells();
+    new tinker_pet_type();
     RegisterSpellScript(spell_ascension_tinker_ability);
 }
