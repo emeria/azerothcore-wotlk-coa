@@ -20,6 +20,7 @@
 #include "AscensionFelswornRifts.h"
 #include "AscensionPyromancer.h"
 #include "AscensionCultist.h"
+#include "AscensionVanityItems.h"
 #include "AscensionVenomancer.h"
 #include "AscensionTinker.h"
 #include "AscensionTinkerData.h"
@@ -59,7 +60,9 @@
 #include "AscensionAmmunitionData.h"
 #include "AscensionAverageItemLevel.h"
 #include "AscensionPersonalBank.h"
+#include "AscensionRealmLevelPurchase.h"
 #include "AscensionVanityOwnership.h"
+#include "AscensionIncarnationDisplay.h"
 #include "AscensionCosmeticPetTokens.h"
 #include "AscensionCollectibleSpellData.h"
 #include "AscensionCustomClassData.h"
@@ -105,6 +108,7 @@
 #include "Chat.h"
 #include "StringFormat.h"
 #include "ClientDBC.h"
+#include "CoAEconomyLog.h"
 #include "CommandScript.h"
 #include "ConfigValueCache.h"
 #include "DatabaseEnv.h"
@@ -453,6 +457,8 @@ constexpr uint32 APPEARANCE_CATEGORY_AMMUNITION = 32;
 constexpr uint32 APPEARANCE_CATEGORY_ITEM_SET = 55;
 constexpr uint32 APPEARANCE_CATEGORY_SHADOWHOUND = 68;
 constexpr uint32 APPEARANCE_CATEGORY_NECROMANCER_LICH_FORM = 67;
+constexpr uint32 APPEARANCE_CATEGORY_AQUATIC_FORM = 20;
+constexpr uint32 SPELL_VENOMANCER_SEA_SERPENT_FORM = 803212;
 
 AscensionCollectionModels::Entry const* FindCollectionModel(uint32 creatureId);
 constexpr std::size_t MAX_APPEARANCE_SNAPSHOT_ENTRIES = 65536;
@@ -480,7 +486,8 @@ enum AscensionItems : uint32
     ITEM_HEARTWOOD_KEY = 1041710,
     ITEM_CUIRBOULLI_BOOTS = 2143,
     ITEM_RED_RIBBONED_WRAPPING_PAPER = 5042,
-    ITEM_ASHEN_TABLET = 9302130
+    ITEM_ASHEN_TABLET = 9302130,
+    ITEM_KEEPERS_SCROLL_AMANTHUL = 246199
 };
 
 constexpr std::array<uint32, 9> BUSHCRAFT_CRAFTED_ITEMS =
@@ -4929,9 +4936,11 @@ private:
   static constexpr uint32 SPELL_CASTER_AURA_SPELL_FIELD = 24;
   static constexpr uint32 SPELL_EXCLUDE_CASTER_AURA_SPELL_FIELD = 26;
   static constexpr uint32 SPELL_CAST_TIME_INDEX_FIELD = 28;
+  static constexpr uint32 SPELL_RECOVERY_TIME_FIELD = 29;
   static constexpr uint32 SPELL_CATEGORY_RECOVERY_TIME_FIELD = 30;
   static constexpr uint32 SPELL_INTERRUPT_FLAGS_FIELD = 31;
   static constexpr uint32 SPELL_EFFECTS_FIELD = 71;
+  static constexpr uint32 SPELL_EFFECT_BASE_POINTS_FIELD = 80;
   static constexpr uint32 SPELL_EFFECT_TARGETS_FIELD = 86;
   static constexpr uint32 SPELL_EFFECT_TARGETS_B_FIELD = 89;
   static constexpr uint32 SPELL_FAMILY_NAME_FIELD = 208;
@@ -4939,8 +4948,10 @@ private:
       504582, 572343, 572344, 572345, 572383, 680902, 680903, 680904, 680905, 806288,
       572614, 804136, 806876, 806877, 806878, 806879, 806880, 806881, 524870};
   static constexpr uint32 SPELL_LEVEL_FIELD = 39;
+  static constexpr uint32 SPELL_RANGE_INDEX_FIELD = 46;
   static constexpr uint32 SPELL_VISUAL_FIELD = 131;
   static constexpr uint32 VAULT_CLIENT_SPELL = 500085;
+  static constexpr uint32 GUARDIAN_STANDARD_OF_RECOVERY_AURA = 500266;
   static constexpr uint32 CHARGE_SPELL_VISUAL = 867;
   static constexpr char const* REPLENISHMENT_FIELD_DESCRIPTION =
       "Nearby allies are restored: $/10;560751s1 Rage, Energy, Focus and Runic Power and $560819s1% base mana "
@@ -6218,6 +6229,12 @@ private:
     }
     if (info->Id == AscensionSunCleric::Dawn)
       row.Values[4] = info->Attributes;
+    if (info->Id == AscensionSunCleric::SunStride)
+    {
+      row.Values[SPELL_ATTRIBUTES_FIELD] = info->Attributes;
+      row.Values[SPELL_ATTRIBUTES_FIELD + 1] = info->AttributesEx;
+      row.Values[SPELL_ATTRIBUTES_FIELD + 5] = info->AttributesEx5;
+    }
     if (info->Id == AscensionStormbringer::SPELL_ATMOSPHERIC_PRESSURE)
     {
       row.Values[SPELL_ATTRIBUTES_FIELD] = info->Attributes;
@@ -6231,10 +6248,22 @@ private:
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_FIELD)] = 0;
       row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_RECOVERY_TIME_FIELD)] = 0;
     }
+    if (info->Id == 520292 || info->Id == 520857)
+    {
+      row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_FIELD)] = info->GetCategory();
+      row.Values[SPELL_WIRE_SLOT(SPELL_RECOVERY_TIME_FIELD)] = info->RecoveryTime;
+      row.Values[SPELL_WIRE_SLOT(SPELL_CATEGORY_RECOVERY_TIME_FIELD)] = info->CategoryRecoveryTime;
+    }
     if (IsChromaticShardRank(info->Id))
       row.Values[SPELL_WIRE_SLOT(SPELL_INTERRUPT_FLAGS_FIELD)] &= ~uint32(SPELL_INTERRUPT_FLAG_MOVEMENT);
+    if (info->SpellFamilyName == 27 &&
+        (info->Id == 500074 || (info->Id >= 572727 && info->Id <= 572732)) && info->RangeEntry)
+      row.Values[SPELL_WIRE_SLOT(SPELL_RANGE_INDEX_FIELD)] = info->RangeEntry->ID;
     if (info->Id == VAULT_CLIENT_SPELL)
       row.Values[SPELL_WIRE_SLOT(SPELL_VISUAL_FIELD)] = CHARGE_SPELL_VISUAL;
+    if (info->Id == GUARDIAN_STANDARD_OF_RECOVERY_AURA)
+      row.Values[SPELL_WIRE_SLOT(SPELL_EFFECT_BASE_POINTS_FIELD)] =
+          static_cast<uint32>(info->Effects[EFFECT_0].BasePoints);
     if (info->Id == TinkerReplenishmentFieldAura)
     {
       for (uint8 effect = 0; effect < 2; ++effect)
@@ -6720,6 +6749,8 @@ public:
     return instance;
   }
 
+  [[nodiscard]] bool IsVanityItem(uint32 itemId) const { return _vanityItems.contains(itemId); }
+
   bool OwnsVanityItem(Player const* player, uint32 itemId) {
     std::shared_ptr<PlayerCollectionState> state = GetState(player);
     if (!state || !state->OwnedVanityItems.contains(itemId))
@@ -6765,6 +6796,11 @@ public:
     return state.ActiveAppearances[category] == appearance && state.CollectedAppearances.contains(appearance);
   }
 
+  [[nodiscard]] uint32 VanityLearnedSpell(uint32 itemId) const {
+    auto const vanity = _vanityItems.find(itemId);
+    return vanity == _vanityItems.end() ? 0 : vanity->second.LearnedSpell;
+  }
+
   bool LoadClientData() {
     _appearances.clear();
     _incarnationDisplays.clear();
@@ -6777,6 +6813,7 @@ public:
     _woodworkingAppearancePatches.clear();
     _woodworkingItemAppearancePatches.clear();
     _serverPetAppearancePatches.clear();
+    _illusionAppearancePatches.clear();
     _incarnationCategories.clear();
     _petCategories.clear();
     _petTokens.clear();
@@ -6801,11 +6838,21 @@ public:
     ClientDBC appearances;
     bool appearancesLoaded =
         appearances.Load(GetClientDBCPath("Appearances.dbc"), 17);
+    std::vector<std::array<uint32, 17>> illusionCandidates;
     for (uint32 row = 0; row < appearances.GetRecordCount(); ++row) {
       ClientDBC::Record record = appearances.GetRecord(row);
       uint32 appearanceId = record.GetUInt32(0);
       if (!appearanceId)
         continue;
+
+      if (record.GetString(2) == "APPEARANCE_DISPLAY_TYPE_ITEM_ENCHANT" && record.GetUInt32(8))
+      {
+        std::array<uint32, 17> patch{};
+        for (uint32 field = 0; field < patch.size(); ++field)
+          patch[field] = record.GetUInt32(field);
+        patch[2] = 0;
+        illusionCandidates.push_back(patch);
+      }
 
       uint32 displayId = record.GetUInt32(3);
       if (IsClassPetCategory(record.GetUInt32(5)))
@@ -6885,6 +6932,12 @@ public:
           items.push_back(itemId);
       }
     }
+    for (auto& patch : illusionCandidates)
+      if (_itemSetItems.contains(patch[8]))
+      {
+        patch[8] = 0;
+        _illusionAppearancePatches.push_back(patch);
+      }
 
     ClientDBC vanity;
     bool vanityLoaded =
@@ -7025,6 +7078,7 @@ public:
     }
 
     SendWoodworkingAppearanceCatalog(player);
+    SendIllusionAppearancePatches(player);
 
     std::shared_ptr<PlayerCollectionState> state = TakeLoginState(player);
     if (!state)
@@ -7476,13 +7530,36 @@ public:
         }
     }
 
-    void OnMailItemObtained(Player* player, uint32 itemId)
+    void OnCarriedItemObtained(Player* player, uint32 itemId)
     {
         if (auto state = GetState(player))
         {
             Item const* stored = player->GetItemByEntry(itemId);
             CollectItem(player, *state, itemId, true, stored && stored->IsSoulBound());
         }
+    }
+
+    [[nodiscard]] bool IsCollectibleVanityItem(uint32 itemId) const
+    {
+        return _vanityItems.contains(itemId) || IsBankVanityItem(itemId);
+    }
+
+    void CollectVanityCopy(Player* player, Item* item)
+    {
+        if (item && IsCollectibleVanityItem(item->GetEntry()))
+            OnItemObtained(player, item);
+    }
+
+    void ForgetVanityItem(Player* player, uint32 itemId)
+    {
+        auto state = GetState(player);
+        if (!state || !state->OwnedVanityItems.erase(itemId))
+            return;
+
+        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_ACCOUNT_VANITY_COLLECTION);
+        stmt->SetData(0, state->AccountId);
+        stmt->SetData(1, itemId);
+        CharacterDatabase.DirectExecute(stmt);
     }
 
   void OnItemObtained(Player *player, Item *item) {
@@ -7536,6 +7613,12 @@ public:
         }
     }
 
+  static bool IsFishingPole(ItemTemplate const* proto)
+  {
+    return proto && proto->Class == ITEM_CLASS_WEAPON &&
+           proto->SubClass == ITEM_SUBCLASS_WEAPON_FISHING_POLE;
+  }
+
   void OnVisibleItemSet(Player *player, uint8 slot, Item *item) {
     if (!item)
       return;
@@ -7544,13 +7627,17 @@ public:
     if (!state)
       return;
 
+    bool const equippedFishingPole = IsFishingPole(item->GetTemplate());
     uint8 itemCategoryId = AppearanceCategoryForEquipmentSlot(slot);
     if (itemCategoryId)
     {
       uint32 appearanceId = state->ActiveAppearances[itemCategoryId];
       auto appearanceItr = _appearances.find(appearanceId);
       if (appearanceItr != _appearances.end() &&
-          appearanceItr->second.SourceItem) {
+          appearanceItr->second.SourceItem &&
+          (!equippedFishingPole ||
+           IsFishingPole(sObjectMgr->GetItemTemplate(appearanceItr->second.SourceItem))))
+      {
         player->SetUInt32Value(PLAYER_VISIBLE_ITEM_1_ENTRYID + slot * 2,
                                appearanceItr->second.SourceItem);
         if (state->CollectedAppearances.contains(appearanceId) &&
@@ -7558,6 +7645,9 @@ public:
           sScriptMgr->OnPlayerCoAProgress(player, CoAProgressEvent::Transmogrified, appearanceId);
       }
     }
+
+    if (equippedFishingPole)
+      return;
 
     uint8 effectCategoryId = WeaponEffectCategoryForEquipmentSlot(slot);
     if (!effectCategoryId || !state->CanSeeSpellAppearances)
@@ -7699,6 +7789,12 @@ public:
         return category ? GetActiveIncarnation(player, category) : nullptr;
     }
 
+    uint32 GetIncarnationCategoryDisplay(Player* player, uint32 category)
+    {
+        AppearanceInfo const* appearance = GetActiveIncarnation(player, category);
+        return appearance ? appearance->CreatureDisplay : 0;
+    }
+
     uint32 GetIncarnationFormDisplay(Player* player, ShapeshiftForm form)
     {
         AppearanceInfo const* appearance = GetActiveFormIncarnation(player, form);
@@ -7760,7 +7856,7 @@ public:
         if (!player || !player->IsInWorld())
             return;
 
-        if (player->GetShapeshiftForm() != FORM_NONE)
+        if (player->GetShapeshiftForm() != FORM_NONE || player->HasAura(SPELL_VENOMANCER_SEA_SERPENT_FORM))
             player->RestoreDisplayId();
         if (Pet* pet = player->GetPet())
             RefreshIncarnationGuardian(player, pet);
@@ -8256,6 +8352,19 @@ private:
         _sentWoodworkingItems[player->GetGUID().GetCounter()] = std::move(sent);
     }
 
+    void SendIllusionAppearancePatches(Player* player)
+    {
+        for (auto const& row : _illusionAppearancePatches)
+        {
+            WorldPacket packet(SMSG_PATCH_APPEARANCES,
+                17 * sizeof(uint32) + sizeof("APPEARANCE_DISPLAY_TYPE_ITEM_ENCHANT"));
+            for (uint32 field : row)
+                packet << field;
+            packet << "APPEARANCE_DISPLAY_TYPE_ITEM_ENCHANT";
+            player->GetSession()->SendPacket(&packet);
+        }
+    }
+
 public:
     void SendWoodworkingItemAppearanceOnDemand(Player* player, uint32 itemId)
     {
@@ -8541,23 +8650,42 @@ private:
   }
 
   void ScanPlayerInventory(Player *player, PlayerCollectionState &state) {
-    for (uint8 slot = EQUIPMENT_SLOT_START; slot < INVENTORY_SLOT_ITEM_END;
-         ++slot) {
-      if (Item *item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+      if (Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
         CollectItem(player, state, item->GetEntry(), false, item->IsSoulBound());
-    }
 
-    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START;
-         bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot) {
-      Bag *bag = player->GetBagByPos(bagSlot);
-      if (!bag)
-        continue;
+    ForEachItemInBags(player, INVENTORY_SLOT_BAG_START, INVENTORY_SLOT_BAG_END, [&](Item* item)
+    {
+      CollectItem(player, state, item->GetEntry(), false, item->IsSoulBound());
+    });
 
-      for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot) {
-        if (Item *item = bag->GetItemByPos(slot))
-          CollectItem(player, state, item->GetEntry(), false, item->IsSoulBound());
-      }
-    }
+    auto const collectBanked = [&](uint32 itemId, bool bound)
+    {
+      if (IsCollectibleVanityItem(itemId))
+        CollectItem(player, state, itemId, false, bound);
+    };
+
+    for (uint8 slot = BANK_SLOT_ITEM_START; slot < BANK_SLOT_ITEM_END; ++slot)
+      if (Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+        collectBanked(item->GetEntry(), item->IsSoulBound());
+
+    ForEachItemInBags(player, BANK_SLOT_BAG_START, BANK_SLOT_BAG_END, [&](Item* item)
+    {
+      collectBanked(item->GetEntry(), item->IsSoulBound());
+    });
+
+    for (AscensionPersonalBank::StoredItem const& stored : AscensionPersonalBank::StoredItems(player))
+      collectBanked(stored.Entry, stored.SoulBound);
+  }
+
+  template <typename Visit>
+  static void ForEachItemInBags(Player* player, uint8 firstBagSlot, uint8 endBagSlot, Visit&& visit)
+  {
+    for (uint8 bagSlot = firstBagSlot; bagSlot < endBagSlot; ++bagSlot)
+      if (Bag* bag = player->GetBagByPos(bagSlot))
+        for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
+          if (Item* item = bag->GetItemByPos(slot))
+            visit(item);
   }
 
   static bool IsEquipmentAppearance(AppearanceInfo const& appearance)
@@ -8610,8 +8738,15 @@ private:
     player->SendDirectMessage(&learned);
   }
 
+  static void LogVanityCollect(Player *player, uint32 itemId) {
+    CoAEconomyRow row;
+    row.event = CoAEconomyEvent::VanityCollect;
+    row.itemEntry = itemId;
+    CoAEconomyLog::Queue(player, row);
+  }
+
   void CollectItem(Player *player, PlayerCollectionState &state, uint32 itemId,
-                   bool notifyClient, bool bound) {
+                   bool notifyClient, bool bound, bool storePurchase = false) {
     CollectItemAppearance(player, state, itemId, notifyClient);
 
     if (bound && _vanityItems.contains(itemId))
@@ -8629,6 +8764,8 @@ private:
       stmt->SetData(0, state.AccountId);
       stmt->SetData(1, itemId);
       CharacterDatabase.Execute(stmt);
+      if (!storePurchase)
+        LogVanityCollect(player, itemId);
 
       if (notifyClient)
         SendVanityCollectionAdded(player, itemId);
@@ -8640,6 +8777,8 @@ private:
       stmt->SetData(0, state.AccountId);
       stmt->SetData(1, itemId);
       CharacterDatabase.Execute(stmt);
+      if (!storePurchase)
+        LogVanityCollect(player, itemId);
 
       if (notifyClient)
         SendVanityCollectionAdded(player, itemId);
@@ -9011,6 +9150,9 @@ private:
             return;
         }
 
+        if (AscensionRealmLevelPurchase::Refuse(player, itemId))
+            return;
+
         if (IsConsumableVanityItem(vanityItr->second))
         {
             BuyConsumableVanityItem(player, itemId, cost);
@@ -9033,7 +9175,13 @@ private:
         }
 
         player->DestroyItemCount(VANITY_BAZAAR_TOKEN_ITEM, cost, true);
-        CollectItem(player, *state, itemId, true, true);
+        CollectItem(player, *state, itemId, true, true, true);
+        CoAEconomyRow row;
+        row.event = CoAEconomyEvent::VanityStoreBuy;
+        row.itemEntry = itemId;
+        row.itemCount = 1;
+        row.tokens = -int32(cost);
+        CoAEconomyLog::Queue(player, row);
         LOG_INFO("coa", "{} bought vanity item {} for {} Bazaar Tokens", player->GetName(), itemId, cost);
     }
 
@@ -9070,6 +9218,13 @@ private:
         {
             bought->SetBinding(true);
             player->SendNewItem(bought, 1, true, false);
+            CoAEconomyRow row;
+            row.event = CoAEconomyEvent::VanityStoreBuy;
+            row.itemEntry = itemId;
+            row.itemGuid = bought->GetGUID().GetCounter();
+            row.itemCount = 1;
+            row.tokens = -int32(cost);
+            CoAEconomyLog::Queue(player, row);
         }
 
         LOG_INFO("coa", "{} bought consumable vanity item {} for {} Bazaar Tokens", player->GetName(), itemId, cost);
@@ -9530,6 +9685,7 @@ private:
   std::vector<uint32> _allVanityItemIds;
     std::vector<std::array<uint32, 17>> _woodworkingAppearancePatches;
   std::vector<std::array<uint32, 17>> _serverPetAppearancePatches;
+    std::vector<std::array<uint32, 17>> _illusionAppearancePatches;
     std::vector<std::array<uint32, 3>> _woodworkingItemAppearancePatches;
     std::mutex _woodworkingRowMutex;
     std::unordered_map<uint32, std::unordered_set<uint32>> _sentWoodworkingItems;
@@ -10500,8 +10656,8 @@ public:
             "AscensionCompatPlayerScript",
             {PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_LOGOUT, PLAYERHOOK_ON_UPDATE, PLAYERHOOK_ON_SAVE,
              PLAYERHOOK_ON_AFTER_SET_VISIBLE_ITEM_SLOT, PLAYERHOOK_ON_EQUIP, PLAYERHOOK_ON_DELETE,
-             PLAYERHOOK_ON_TAKE_MAIL_ITEM, PLAYERHOOK_CAN_CAST_ITEM_USE_SPELL, PLAYERHOOK_CAN_EQUIP_ITEM,
-             PLAYERHOOK_ON_STORE_NEW_ITEM, PLAYERHOOK_ON_CREATE_ITEM,
+             PLAYERHOOK_ON_TAKE_MAIL_ITEM, PLAYERHOOK_ON_BEFORE_OPEN_ITEM, PLAYERHOOK_CAN_CAST_ITEM_USE_SPELL,
+             PLAYERHOOK_CAN_EQUIP_ITEM, PLAYERHOOK_ON_STORE_NEW_ITEM, PLAYERHOOK_ON_CREATE_ITEM,
              PLAYERHOOK_ON_PLAYER_COMPLETE_QUEST,
              PLAYERHOOK_ON_PLAYER_IS_CLASS, PLAYERHOOK_ON_LEVEL_CHANGED, PLAYERHOOK_ON_MAP_CHANGED,
              PLAYERHOOK_ON_LEARN_SPELL, PLAYERHOOK_ON_LEARN_TRAINER_SPELL, PLAYERHOOK_ON_FORGOT_SPELL,
@@ -10713,6 +10869,12 @@ public:
 
   void OnPlayerLogin(Player *player) override {
     RemoveForeignVanillaRacials(player);
+    if (sConfigMgr->GetOption<bool>("CoACustomRaces.Enable", false)) {
+      if (player->getRace() == 118 && !player->HasAura(13990141))
+        player->CastSpell(player, 13990141, true);
+      if (player->getRace() == 88 && !player->HasAura(13990151))
+        player->CastSpell(player, 13990151, true);
+    }
     if (ascensionCompatConfig.GetConfigValue<bool>(
             AscensionCompatConfig::ENABLED)) {
       AscensionClassService::Instance().OnPlayerLogin(player);
@@ -10905,7 +11067,13 @@ public:
 
     void OnPlayerTakeMailItem(Player* player, Mail const*, uint32 itemEntry) override
     {
-        AscensionCollectionService::Instance().OnMailItemObtained(player, itemEntry);
+        AscensionCollectionService::Instance().OnCarriedItemObtained(player, itemEntry);
+    }
+
+    bool OnPlayerBeforeOpenItem(Player* player, Item* item) override
+    {
+        AscensionCollectionService::Instance().CollectVanityCopy(player, item);
+        return true;
     }
 
   void OnPlayerStoreNewItem(Player *player, Item *item,
@@ -11304,6 +11472,14 @@ public:
                 case 804704:
                     spellInfo->AttributesEx6 &= ~SPELL_ATTR6_DO_NOT_CHAIN_TO_CROWD_CONTROLLED_TARGETS;
                     break;
+                case SPELL_PERSONAL_BANK:
+                case SPELL_CELESTIAL_PERSONAL_BANK:
+                case SPELL_REALM_BANK:
+                case 524835:
+                    spellInfo->Effects[EFFECT_0].TargetA = SpellImplicitTargetInfo(TARGET_UNIT_CASTER);
+                    spellInfo->Effects[EFFECT_0].TargetB = SpellImplicitTargetInfo(0);
+                    spellInfo->AttributesCu |= SPELL_ATTR0_CU_NO_PVP_FLAG;
+                    break;
                 default:
                     break;
             }
@@ -11494,6 +11670,43 @@ enum StoreTitleContract : uint32
     ITEM_FOUNDERS_CHARTER_ACCOUNT = 977020,
     TITLE_THE_BLOODY = 230,
     TITLE_FOUNDER = 210
+};
+
+class AscensionVanityItemUseScript : public AllItemScript
+{
+public:
+    AscensionVanityItemUseScript() : AllItemScript("AscensionVanityItemUseScript") { }
+
+    bool CanItemUse(Player* player, Item* item, SpellCastTargets const&) override
+    {
+        if (player)
+            AscensionCollectionService::Instance().CollectVanityCopy(player, item);
+        return false;
+    }
+};
+
+class item_ascension_vanity_mount_cache : public ItemScript
+{
+public:
+    item_ascension_vanity_mount_cache() : ItemScript("item_ascension_vanity_mount_cache") { }
+
+    bool OnUse(Player* player, Item* item, SpellCastTargets const&) override
+    {
+        uint32 const mountSpell = AscensionCollectionService::Instance().VanityLearnedSpell(item->GetEntry());
+        if (!mountSpell || !sSpellMgr->GetSpellInfo(mountSpell))
+            return false;
+
+        player->SendEquipError(EQUIP_ERR_NONE, item, nullptr);
+        if (player->HasSpell(mountSpell))
+        {
+            ChatHandler(player->GetSession()).SendNotification("You already know this mount.");
+            return true;
+        }
+
+        player->learnSpell(mountSpell);
+        player->DestroyItemCount(item->GetEntry(), 1, true);
+        return true;
+    }
 };
 
 class item_coa_title_contract : public AllItemScript
@@ -12243,6 +12456,35 @@ class spell_ascension_enchant_strider : public AuraScript
     }
 };
 
+class aura_ascension_venomancer_sea_serpent_incarnation : public AuraScript
+{
+    PrepareAuraScript(aura_ascension_venomancer_sea_serpent_incarnation);
+
+    void ShowIncarnation(AuraEffect const*, AuraEffectHandleModes)
+    {
+        Player* player = GetTarget()->ToPlayer();
+        if (!player || player->getTransForm() != GetId() ||
+            player->GetModelForForm(player->GetShapeshiftForm(), GetId()))
+            return;
+
+        if (uint32 const display = AscensionCollectionService::Instance().GetIncarnationCategoryDisplay(player,
+                APPEARANCE_CATEGORY_AQUATIC_FORM))
+            player->SetDisplayId(display);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(aura_ascension_venomancer_sea_serpent_incarnation::ShowIncarnation,
+            EFFECT_1, SPELL_AURA_TRANSFORM, AURA_EFFECT_HANDLE_SEND_FOR_CLIENT_MASK);
+    }
+};
+
+}
+
+bool AscensionIncarnation::HasActiveFormIncarnation(Player* player)
+{
+    return player &&
+        AscensionCollectionService::Instance().GetActiveFormIncarnation(player, player->GetShapeshiftForm());
 }
 
 namespace AscensionDisplayPatch
@@ -12541,6 +12783,16 @@ float Ascension::CompanionLooting::LootRadius(Player const* player)
 float Ascension::CompanionLooting::SkinningRadius(Player const* player)
 {
     return player ? AscensionCollectionService::CompanionLootRadius(player, true) : 0.0f;
+}
+
+void AscensionVanityOwnership::CollectItem(Player* player, Item* item)
+{
+    AscensionCollectionService::Instance().CollectVanityCopy(player, item);
+}
+
+void AscensionVanityOwnership::ForgetItemForTest(Player* player, uint32 itemId)
+{
+    AscensionCollectionService::Instance().ForgetVanityItem(player, itemId);
 }
 
 bool AscensionCosmeticPetTokens::AvailableOnRealm(uint32 itemId)
@@ -13309,6 +13561,7 @@ void AddAscensionCompatScripts() {
   Ascension::ClientItemPatches::Instance().Register(ITEM_CUIRBOULLI_BOOTS);
   Ascension::ClientItemPatches::Instance().Register(ITEM_RED_RIBBONED_WRAPPING_PAPER);
   Ascension::ClientItemPatches::Instance().Register(ITEM_ASHEN_TABLET);
+  Ascension::ClientItemPatches::Instance().Register(ITEM_KEEPERS_SCROLL_AMANTHUL);
   for (uint32 itemId : BUSHCRAFT_CRAFTED_ITEMS)
     Ascension::ClientItemPatches::Instance().Register(itemId);
   for (uint32 itemId : GOBLIN_SALVAGE_QUEST_ITEMS)
@@ -13324,6 +13577,7 @@ void AddAscensionCompatScripts() {
   RegisterSpellScript(spell_ascension_experience_potion);
   RegisterSpellScript(spell_ascension_vanity_use_restriction);
   RegisterSpellScript(spell_ascension_stick_on_a_carrot);
+  RegisterSpellScript(aura_ascension_venomancer_sea_serpent_incarnation);
   RegisterSpellScript(spell_ascension_enchant_strider);
   RegisterSpellScript(spell_ascension_local_mount);
   RegisterSpellScript(spell_ascension_specialization_slot);
@@ -13335,7 +13589,9 @@ void AddAscensionCompatScripts() {
   RegisterSpellScript(spell_ascension_reaper_redshade);
   RegisterSpellScript(spell_ascension_wildcard_mount);
   RegisterSpellScript(spell_ascension_legacy_quest_reward);
+  new AscensionVanityItemUseScript();
   new AscensionTradesmanScroll();
+  new item_ascension_vanity_mount_cache();
   new item_coa_title_contract();
   new AscensionCompatServerScript();
   new AscensionCompatCommandScript();
@@ -13353,4 +13609,9 @@ void AddAscensionCompatScripts() {
   new AscensionCustomRaceDisplayWorldScript();
   new AscensionVanillaBookPlayerScript();
   new AscensionCompatPetScript();
+}
+
+bool IsAscensionVanityItem(uint32 itemId)
+{
+  return AscensionCollectionService::Instance().IsVanityItem(itemId);
 }

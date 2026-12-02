@@ -127,7 +127,8 @@ void HandleAscensionClassMechanics12To17Hit(Spell* spell, Player* player,
         return;
 
     std::uint32_t spellId = spell->GetSpellInfo()->Id;
-    if (UsesAscensionClassMechanics(player, CLASS_BARBARIAN) && player->HasAura(SPELL_BARBARIAN_THIRST_FOR_BATTLE) &&
+    bool const barbarian = UsesAscensionClassMechanics(player, CLASS_BARBARIAN);
+    if (barbarian && player->HasAura(SPELL_BARBARIAN_THIRST_FOR_BATTLE) &&
         IsSpellInRanges(spellId, BARBARIAN_SMASH) &&
         IsSuccessfulHostileHit(player, target, missInfo, damage ? damage : IsTrainingDummy(target)))
         player->CastSpell(player, SPELL_BARBARIAN_THIRST_ENERGIZE, true);
@@ -135,7 +136,7 @@ void HandleAscensionClassMechanics12To17Hit(Spell* spell, Player* player,
     if (!IsSuccessfulHostileHit(player, target, missInfo, damage))
         return;
 
-    if (UsesAscensionClassMechanics(player, CLASS_BARBARIAN))
+    if (barbarian)
     {
         if (IsSpellInRanges(spellId, BARBARIAN_HEADHUNTERS_SPEAR))
         {

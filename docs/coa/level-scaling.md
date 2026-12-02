@@ -53,28 +53,6 @@ authored level. The band is the `TargetLevelMin`-`MaxLevel` of the dungeon's `LF
 merged per map; entries with placeholder levels (100/100 for Wailing Caverns, Gnomeregan and Uldaman)
 use 15-59.
 
-With `mod-coa-content-scaling` on, a Classic dungeon keeps the level differences between its creatures
-instead: every creature shifts by the same amount, measured from the finder entry's `TargetLevel`
-(`ScaleDungeonCreatureLevelForViewer(creatureLevel, viewerLevel, band, referenceLevel, liftOffset)`).
-
-```
-viewer   = clamp(viewerLevel, band.Low, max(band.High, reference))
-distance = viewer - reference
-shift    = distance                                  if distance <= 0   # down with the character
-         = max(0, distance - liftOffset)             if the lift is on  # up, liftOffset behind
-         = 0                                         otherwise          # authored
-return clamp(creatureLevel + shift, 1, 255)
-```
-
-`DestinyWeaver.Scaling.DungeonLift` (default 1) switches the lift and
-`DestinyWeaver.Scaling.DungeonLift.Offset` (default 2) is `liftOffset`. The Deadmines has target level
-15 and creatures of 17 to 21: a level 30 character meets them at 30 to 34 with the defaults, and at
-17 to 21 with the lift off.
-
-An entry whose `TargetLevel` is outside 1-60 gives no reference (`DungeonReferenceFromFinder`). Wailing
-Caverns, Gnomeregan and Uldaman have only such entries (`TargetLevel` 100), so their creatures stand at
-the viewer's level inside the band, as with `mod-coa-content-scaling` off.
-
 A scaled dungeon scales only for a Dungeon Finder group inside the dungeon it was assigned, as on
 Ascension (#11184). Every member of that group sees their own version, whatever their own choice or their
 leader's: a level-60 leader with the switch off would otherwise hold a level-20 finder party to

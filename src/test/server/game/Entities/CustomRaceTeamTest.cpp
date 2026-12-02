@@ -15,12 +15,36 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "ObjectMgr.h"
 #include "Optional.h"
 #include "ReputationMgr.h"
 #include "IntegrationTestFixture.h"
+#include <array>
 
 namespace
 {
+// The home races are filled from the start positions in the database; an explicit instantiation may name the table.
+struct HomeRaceTag
+{
+    using Type = std::array<uint8, 256> ObjectMgr::*;
+    friend Type Member(HomeRaceTag);
+};
+
+template <typename Tag, typename Tag::Type Pointer>
+struct ExposeMember
+{
+    friend typename Tag::Type Member(Tag) { return Pointer; }
+};
+
+template struct ExposeMember<HomeRaceTag, &ObjectMgr::_homeRace>;
+
+std::array<uint8, 256>& HomeRaces()
+{
+    return (*sObjectMgr).*Member(HomeRaceTag{});
+}
+
+constexpr uint8 Human = 1;
+constexpr uint8 Tauren = 6;
 constexpr uint8 Ogre = 53;
 constexpr uint8 TwoHeadedOgre = 85;
 constexpr uint8 Forgotten = 32;
@@ -43,6 +67,7 @@ protected:
     void SetUp() override
     {
         IntegrationTestFixture::SetUp();
+        _previousHomeRaces = HomeRaces();
         int32 listId = 250;
         for (uint32 faction : { Orgrimmar, Stormwind, Darnassus })
         {
@@ -51,6 +76,8 @@ protected:
             auto* entry = new FactionEntry{};
             entry->ID = faction;
             entry->reputationListID = listId++;
+            entry->BaseRepRaceMask[0] = 1u << ((faction == Stormwind ? Human : Tauren) - 1);
+            entry->BaseRepValue[0] = faction == Darnassus ? -42000 : 4000;
             sFactionStore.SetEntry(faction, entry);
             _addedFactions.push_back(faction);
         }
@@ -59,6 +86,7 @@ protected:
     void TearDown() override
     {
         IntegrationTestFixture::TearDown();
+        HomeRaces() = _previousHomeRaces;
         for (uint32 faction : _addedFactions)
             sFactionStore.SetEntry(faction, nullptr);
     }
@@ -80,6 +108,7 @@ protected:
 private:
     ObjectGuid::LowType _guid = 0;
     std::vector<uint32> _addedFactions;
+    std::array<uint8, 256> _previousHomeRaces{};
 };
 }
 
@@ -89,14 +118,17 @@ TEST_F(CustomRaceTeamTest, OwnRacesShareTheRaceMaskOfTheRaceTheyCopy)
     EXPECT_EQ(CreatePlayer(ThinTwins)->getRaceMask(), CreatePlayer(Forgotten)->getRaceMask());
 }
 
-TEST_F(CustomRaceTeamTest, OwnRacesStartWithTheReputationOfTheRaceTheyCopy)
+TEST_F(CustomRaceTeamTest, OwnRacesStartWithTheReputationOfTheirHomeRace)
 {
-    for (auto [own, copied] : { std::pair{ TwoHeadedOgre, Ogre }, std::pair{ ThinTwins, Forgotten } })
+    // The Two-Headed Ogres start in Mulgore and the Thin Twins in Northshire.
+    for (auto [own, home] : { std::pair{ TwoHeadedOgre, Tauren }, std::pair{ ThinTwins, Human } })
     {
+        HomeRaces()[own] = home;
+        HomeRaces()[home] = home;
         ReputationMgr const& ownReputation = CreatePlayer(own)->GetReputationMgr();
-        ReputationMgr const& copiedReputation = CreatePlayer(copied)->GetReputationMgr();
+        ReputationMgr const& homeReputation = CreatePlayer(home)->GetReputationMgr();
         for (uint32 faction : { Orgrimmar, Stormwind, Darnassus })
-            EXPECT_EQ(ownReputation.GetReputation(faction), copiedReputation.GetReputation(faction))
+            EXPECT_EQ(ownReputation.GetReputation(faction), homeReputation.GetReputation(faction))
                 << "race " << uint32(own) << ", faction " << faction;
     }
 
