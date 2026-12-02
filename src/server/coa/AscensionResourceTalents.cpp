@@ -24,7 +24,6 @@ enum ResourceTalentSpells : uint32
     Superconductor = 705646,
     Static = 803102,
     ArmOfThorim = 801847,
-    ChargedConduit = 803790,
     Replenishment = 1257670
 };
 
@@ -217,8 +216,7 @@ public:
     {
         Unit* caster = spell->GetCaster();
         if (!caster->IsPlayer() || !UsesAscensionClassMechanics(caster->ToPlayer(), CLASS_STORMBRINGER) ||
-            spell->IsTriggered() || sSpellMgr->GetFirstSpellInChain(spell->GetSpellInfo()->Id) != ArmOfThorim ||
-            caster->HasAura(ChargedConduit))
+            spell->IsTriggered() || sSpellMgr->GetFirstSpellInChain(spell->GetSpellInfo()->Id) != ArmOfThorim)
             return;
         if (AuraEffect const* talent = caster->GetAuraEffect(Superconductor, EFFECT_0))
         {

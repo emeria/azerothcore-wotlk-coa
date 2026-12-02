@@ -2,6 +2,7 @@
 
 #include "AscensionReaperSoulStrike.h"
 #include "AscensionSpecialization.h"
+#include "AscensionReaperSpectralScythe.h"
 #include "Player.h"
 #include "Spell.h"
 #include "SpellMgr.h"
@@ -60,6 +61,8 @@ void HandleAscensionReaperSoulStrikeHit(Spell* spell, Player* player,
         !player->IsAlive() || !target || target == player ||
         player->IsFriendlyTo(target) || missInfo != SPELL_MISS_NONE || !IsSoulStrike(spell->GetSpellInfo()))
         return;
+
+    SendAscensionReaperScythesToSoulStrikeTarget(player, target);
 
     SpellInfo const* leech = sSpellMgr->GetSpellInfo(SPELL_SOUL_STRIKE_LEECH_PERCENT);
     SpellInfo const* missing = sSpellMgr->GetSpellInfo(SPELL_SOUL_STRIKE_MISSING_HEALTH_PERCENT);

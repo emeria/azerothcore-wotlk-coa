@@ -84,6 +84,8 @@ BEHAVIOUR_LABELS = {
     'hit_ratio': lambda entry: [f"{entry['spell']} behaviour_hit_ratio"
                                 + (f" {entry['label_suffix']}" if entry.get('label_suffix') else '')],
     'cast_stat_ratio': lambda entry: [f"{entry['spell']} behaviour_ratio"],
+    'cast_leech_ratio': lambda entry: [f"{entry['spell']} {entry['heal_spell']} behaviour_ratio"
+                                       + (f" {entry['label_suffix']}" if entry.get('label_suffix') else '')],
     'duration_refresh': lambda entry: [f"{entry['spell']} behaviour_duration_refresh"],
     'amount_delta': lambda entry: [f"{entry['spell']} behaviour_amount_delta"],
     'duration': lambda entry: [f"{entry['spell']} behaviour_duration"],
@@ -137,6 +139,10 @@ BEHAVIOUR_LABELS = {
     'mount_block': lambda entry: [f"{entry['spell']} mount_block {entry.get('mount_spell', 458)} {moment}"
                                   for moment in ('blocked', 'unmounted', 'allowed', 'mounted', 'held',
                                                  'dismounted')],
+    'crit_rate': lambda entry: [f"{entry['spell']} behaviour_crit_rate"
+                                + (f" {entry['label_suffix']}" if entry.get('label_suffix') else '')],
+    'stat_gain': lambda entry: [f"{entry['spell']} behaviour_metric_delta"
+                                + (f" {entry['label_suffix']}" if entry.get('label_suffix') else '')],
     'immunity': lambda entry: [f"{entry['spell']} immunity {subject} {moment}"
                                for subject, moments in ((entry['spell'], ('cast', 'applied')),
                                                         *((effect['spell'], ('without', 'with'))

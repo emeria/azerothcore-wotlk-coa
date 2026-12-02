@@ -4751,7 +4751,8 @@ void Spell::EffectWeaponDmg(SpellEffIndex effIndex)
     }
     else
     {
-        weaponDamage = m_caster->CalculateDamage(m_attackType, normalized, isPhysical);
+        weaponDamage = m_caster->CalculateDamage(m_attackType, normalized, isPhysical, 0, nullptr,
+            AscensionBattlegroundCombat::ActiveStatTerms(m_caster, m_spellInfo, uint8(effIndex)));
     }
 
     weaponDamagePercentMod *= m_scriptWeaponDamageMultiplier;
