@@ -75,6 +75,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <list>
 #include <string>
 #include <string_view>
@@ -175,6 +176,7 @@ constexpr uint32 SPELL_RANGER_MAXIMUM_POWER = 560688;
 constexpr uint32 SPELL_RANGER_MAXIMUM_POWER_EXTENSION = 560689;
 constexpr uint32 SPELL_RANGER_LETHAL_CUNNING = 704320;
 constexpr uint32 SPELL_RANGER_LETHAL_CUNNING_EFFECTS = 704321;
+constexpr uint32 SPELL_RANGER_LETHAL_CUNNING_ADVANTAGE = 524860;
 constexpr uint32 SPELL_RANGER_SKIRMISH = 802039;
 constexpr uint32 SPELL_RANGER_SEARING_QUIVER = 500103;
 constexpr uint32 SPELL_RANGER_POISON_QUIVER = 800260;
@@ -619,11 +621,13 @@ void ApplyRangerSerrationsContract(SpellInfo* spellInfo)
             effect.MiscValue != ASCENSION_CLASSMASK_AURASTATE_DAMAGE)
             continue;
 
-        if (effect.BasePoints == amount && effect.DieSides == 1)
+        if (effect.BasePoints == amount && effect.DieSides == 1 &&
+            effect.MiscValueB == AURA_STATE_ASCENSION_POISONED && effect.SpellClassMask == flag96(0, 134217728, 0))
         {
             effect.ApplyAuraName = SPELL_AURA_MOD_DAMAGE_DONE_VERSUS_AURASTATE;
             effect.MiscValue = effect.MiscValueB;
             effect.MiscValueB = ASCENSION_CLASSMASK_AURASTATE_DAMAGE;
+            effect.SpellClassMask = flag96();
         }
         else
             LOG_ERROR("coa", "Skipped unexpected Ranger Serrations record {}", spellInfo->Id);
@@ -921,6 +925,21 @@ bool DidRangerAdvantageConsumerSucceed(Spell* spell, Player const* player)
     return !hasExternalTarget;
 }
 
+int32 RangerSearingQuiverBasePoints(Player const* player, Unit const* target,
+    uint32 damage, float pct)
+{
+    int32 const share = CalculatePct(damage, pct);
+    SpellInfo const* fireArrows =
+        sSpellMgr->GetSpellInfo(SPELL_RANGER_SEARING_QUIVER_DAMAGE);
+    float const tuning = fireArrows ?
+        player->GetAscensionNormalTuningDamageMultiplier(target,
+            fireArrows->GetSchoolMask()) : 1.0f;
+    if (tuning <= 0.0f)
+        return share;
+    return int32(std::min<double>(std::ceil(double(share) / double(tuning)),
+        double(std::numeric_limits<int32>::max())));
+}
+
 void HandleRangerQuiverHit(Player* player, Unit* target,
     SpellInfo const* spellInfo, uint32 damage)
 {
@@ -930,7 +949,11 @@ void HandleRangerQuiverHit(Player* player, Unit* target,
     if (AuraEffect const* searing = player->GetAuraEffect(
             SPELL_RANGER_SEARING_QUIVER, EFFECT_0); searing && damage)
     {
-        int32 fireDamage = CalculatePct(damage, searing->GetAmount());
+        SpellInfo const* quiver = searing->GetSpellInfo();
+        float const pct = player->ApplyEffectModifiers(quiver, EFFECT_0,
+            float(quiver->Effects[EFFECT_0].CalcValue()));
+        int32 fireDamage = RangerSearingQuiverBasePoints(player, target,
+            damage, pct);
         player->CastCustomSpell(target, SPELL_RANGER_SEARING_QUIVER_DAMAGE,
             &fireDamage, nullptr, nullptr, true, nullptr, searing);
     }
@@ -1551,6 +1574,7 @@ void HandleAscensionClassMechanicsCast(Spell* spell)
 
         HandleAscensionRangerStonemason(spell, player);
         HandleAscensionRangerPhoenixPlumes(spell, player);
+        HandleAscensionRangerBackstepReset(spell, player);
 
         uint8 spent = 0;
         if (Aura const* advantage = player->GetAura(SPELL_RANGER_ADVANTAGE))
@@ -1618,8 +1642,12 @@ void HandleAscensionClassMechanicsAuraApply(Player* player, std::uint32_t spellI
         player->CastSpell(player, SPELL_RANGER_ELUDE_EFFECTS, true);
         player->CastSpell(player, SPELL_RANGER_ELUDE_SPEED_PENALTY, true);
         if (player->HasAura(SPELL_RANGER_LETHAL_CUNNING))
+        {
             player->CastSpell(player, SPELL_RANGER_LETHAL_CUNNING_EFFECTS,
                 true);
+            player->CastSpell(player, SPELL_RANGER_LETHAL_CUNNING_ADVANTAGE,
+                true);
+        }
     }
 
     else if (UsesAscensionClassMechanics(player, CLASS_RANGER) &&

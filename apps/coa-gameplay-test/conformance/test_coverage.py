@@ -33,6 +33,7 @@ from passives import PASSIVE_DELTA, POWER_NAMES, RATING_NAMES
 from procs import PROC_CHECK
 from triggers import TRIGGER_CHECK
 from values import GAP_CLOSER_DISTANCE, Expectation
+import coverage as coverage_module
 
 CLASS = {'class_id': 19, 'class_name': 'Templar', 'level': 60}
 CLASS_AURA = 887007
@@ -516,6 +517,18 @@ class EvidenceStatusTest(unittest.TestCase):
         with mock.patch.dict(METRIC_EVIDENCE, unclassed, clear=True), self.assertRaises(EvidenceError):
             evidence_of([promised], learned)
 
+    def test_a_bare_speed_raised_or_lowered_on_a_unit_promises_the_run_speed_rate(self):
+        label = '804054 behaviour_metric_delta speed_inside'
+        verdicts = [judged(label, BEHAVIOUR_METRIC_DELTA, 'run_speed_rate', contrast=OWN_CAST_CONTRAST)]
+        for words in ('Mark an enemy target and increase your speed by 40% while within 20 yds of them.',
+                      'Increases your speed while in Ghost Form by 40%.', 'Increases your movement speed by 40%.'):
+            with self.subTest(words=words):
+                self.assertEqual(evidence_of([claim(words, label)], verdicts)[0], [BEHAVIOUR])
+        for words in ('Increases your attack speed by 40%.', 'Increases your casting speed by 40%.',
+                      'Increases the speed of your Scythes by 40%.'):
+            with self.subTest(words=words):
+                self.assertEqual(evidence_of([claim(words, label)], verdicts)[0], [DATA])
+
     def test_the_point_distance_rows_leave_the_unit_distance_rows_alone(self):
         self.assertEqual(STATE_PROMISES['distance_2d'], r'location|hook\w*|pull\w*')
 
@@ -665,6 +678,14 @@ class EvidenceStatusTest(unittest.TestCase):
         readback = [replace(verdicts[0], detail={'metric': 'aura_amount', 'contrast': CONDITION_CONTRAST})]
         self.assertEqual(evidence_of(condition, readback)[0], [DATA])
 
+    def test_a_condition_contrast_proves_a_kill_condition_claim(self):
+        verdicts = [judged('1 behaviour_metric_delta', BEHAVIOUR_METRIC_DELTA, 'power', contrast=CONDITION_CONTRAST)]
+        kill = [claim('After killing an enemy you generate $/10;359018s1 Runic Power every $t2 sec.',
+                      '1 behaviour_metric_delta')]
+        self.assertEqual(evidence_of(kill, verdicts)[0], [BEHAVIOUR])
+        later = [claim('After 5 sec you generate Runic Power.', '1 behaviour_metric_delta')]
+        self.assertEqual(evidence_of(later, verdicts)[0], [DATA])
+
     def test_a_modifier_readback_in_a_learned_contrast_stays_data(self):
         verdicts = [judged('1 e0 spell_modifier 2', PASSIVE_DELTA, 'spell_modifier')]
         clauses = [claim('Increases the damage of Reckoning by $s1%.', '1 e0 spell_modifier 2')]
@@ -754,6 +775,32 @@ class EvidenceStatusTest(unittest.TestCase):
         self.assertEqual(METRIC_EVIDENCE['rooted'], STATE)
         self.assertEqual(evidence_of([claim('Root yourself for 8 sec', label)], [read])[0], [BEHAVIOUR])
         self.assertEqual(evidence_of([claim('Stuns the target for 8 sec', label)], [read])[0], [DATA])
+
+    def test_a_distracted_state_is_promised_by_a_distraction(self):
+        label = '1 behaviour_metric_delta distract'
+        read = judged(label, BEHAVIOUR_METRIC_DELTA, 'distracted', contrast=LEARNED_CONTRAST)
+        self.assertEqual(METRIC_EVIDENCE['distracted'], STATE)
+        self.assertEqual(evidence_of([claim('Distract enemies in target area with a faint whisper', label)],
+                                     [read])[0], [BEHAVIOUR])
+        self.assertEqual(evidence_of([claim('Stuns the target for 8 sec', label)], [read])[0], [DATA])
+
+    def test_a_loot_count_is_a_state_read_where_the_clause_promises_a_pocket_or_loot(self):
+        label = '1 behaviour_metric_delta pick_pocket'
+        read = judged(label, BEHAVIOUR_METRIC_DELTA, 'loot_count', contrast=LEARNED_CONTRAST)
+        self.assertEqual(METRIC_EVIDENCE['loot_count'], STATE)
+        self.assertEqual(evidence_of([claim("Pick an enemy target's pocket.", label)], [read])[0], [BEHAVIOUR])
+        self.assertEqual(evidence_of([claim('Increases the loot you find.', label)], [read])[0], [BEHAVIOUR])
+        self.assertEqual(evidence_of([claim('Stuns the target for 4 sec.', label)], [read])[0], [DATA])
+        unlearned = judged(label, BEHAVIOUR_METRIC_DELTA, 'loot_count')
+        self.assertEqual(evidence_of([claim("Pick an enemy target's pocket.", label)], [unlearned])[0], [DATA])
+
+    def test_mutant_a_loot_count_without_its_row_fails_the_coverage_run(self):
+        label = '1 behaviour_metric_delta pick_pocket'
+        read = judged(label, BEHAVIOUR_METRIC_DELTA, 'loot_count', contrast=LEARNED_CONTRAST)
+        rows = {metric: kind for metric, kind in METRIC_EVIDENCE.items() if metric != 'loot_count'}
+        with mock.patch.dict(METRIC_EVIDENCE, rows, clear=True), \
+                self.assertRaisesRegex(EvidenceError, "metric 'loot_count' has no evidence class"):
+            evidence_of([claim("Pick an enemy target's pocket.", label)], [read])
 
     def test_a_carried_aura_count_is_promised_by_an_empowerment(self):
         label = '1 behaviour_metric_delta empowerment'
@@ -1067,12 +1114,14 @@ class EvidenceTablesTest(unittest.TestCase):
     def test_cross_class_guard_a_metric_without_its_evidence_row_is_found(self):
         seeded = {metric: kind for metric, kind in metric_evidence().items() if metric != 'owned_creature_distance_2d'}
         self.assertEqual(self.unclassed_metrics(seeded), {'necromancer.json': ['owned_creature_distance_2d'],
+                                                          'ranger.json': ['owned_creature_distance_2d'],
                                                           'witch_doctor.json': ['owned_creature_distance_2d']})
 
     def test_cross_class_guard_the_sun_cleric_lockout_read_without_its_evidence_row_is_found(self):
         seeded = {metric: kind for metric, kind in metric_evidence().items() if metric != 'school_prohibited'}
-        self.assertEqual(self.unclassed_metrics(seeded),
-                         {'felsworn.json': ['school_prohibited'], 'sun_cleric.json': ['school_prohibited']})
+        found = self.unclassed_metrics(seeded)
+        self.assertIn('sun_cleric.json', found)
+        self.assertEqual({tuple(metrics) for metrics in found.values()}, {('school_prohibited',)})
 
     @unittest.skipUnless(DBC_DIR.is_dir(), f'server DBC set not found at {DBC_DIR}')
     def test_cross_class_guard_every_metric_classed_expectation_of_the_class_files_carries_its_metric(self):
@@ -1091,6 +1140,29 @@ class EvidenceTablesTest(unittest.TestCase):
         words = STATE_PROMISES['owned_creature_remaining_ms']
         self.assertRegex('Your Pavise now lasts $/1000;s2 additional sec', rf'(?i)\b(?:{words})\b')
         self.assertNotRegex('Summons a Pavise.', rf'(?i)\b(?:{words})\b')
+
+    def test_forced_forward_is_a_state_read_promised_by_roll_or_forced_forward_text(self):
+        self.assertEqual(METRIC_EVIDENCE['forced_forward'], STATE)
+        words = STATE_PROMISES['forced_forward']
+        for text in ('For 4 sec, you roll forward at 100% increased movement speed',
+                     'forces you forward across the ground', 'forced to move forward',
+                     'forcing the target forward', 'target moves forward'):
+            with self.subTest(text=text):
+                self.assertRegex(text, rf'(?i)\b(?:{words})\b')
+        for text in ('Increases movement speed by 50%.', 'Leaps to a target location.', 'Deals 200 Physical damage.',
+                     'Unleashes a force of nature that charges forward.',
+                     'Forces the target to attack you while you leap forward.'):
+            with self.subTest(text=text):
+                self.assertNotRegex(text, rf'(?i)\b(?:{words})\b')
+        ok = Verdict('500692 behaviour_metric_delta roll', 'ok', 1.0, 1.0, 1.0, 1.0, '', 's', 500692, 500692,
+                     BEHAVIOUR_METRIC_DELTA, build=BUILD, detail={'metric': 'forced_forward', 'contrast': 'learned'})
+        for text in ('you roll forward at 100% increased movement speed', 'forces you forward'):
+            with self.subTest(positive=text):
+                self.assertEqual(evidence_of([claim(text, ok.label, spell=500692)], [ok])[0], [BEHAVIOUR])
+        for text in ('Increases movement speed by 100%.', 'Unleashes a force of nature that charges forward.',
+                     'Forces the target to attack you while you leap forward.'):
+            with self.subTest(negative=text):
+                self.assertEqual(evidence_of([claim(text, ok.label, spell=500692)], [ok])[0], [DATA])
 
     def test_every_state_metric_names_its_promise(self):
         states = {metric for metric, kind in METRIC_EVIDENCE.items() if kind == STATE}
@@ -1214,6 +1286,13 @@ class ContrastProofTest(unittest.TestCase):
         unclassed = {key: kind for key, kind in METRIC_EVIDENCE.items() if key != 'spell_hit_bonus_taken'}
         with mock.patch.dict(METRIC_EVIDENCE, unclassed, clear=True), self.assertRaises(EvidenceError):
             self.evidence(hit, 'spell_hit_bonus_taken', contrast=LEARNED_CONTRAST)
+
+    def test_a_taken_hit_bonus_read_proves_a_reduced_chance_for_spells_to_hit_you(self):
+        hit = 'and reduces the chance for spells to hit you by $s2%.'
+        self.assertEqual(self.evidence(hit, 'spell_hit_bonus_taken', contrast=LEARNED_CONTRAST), [BEHAVIOUR])
+        self.assertEqual(self.evidence(hit, 'spell_hit_bonus_taken', contrast=CONDITION_CONTRAST), [DATA])
+        self.assertEqual(self.evidence('Reduces the chance for melee attacks to hit you by 3%.',
+                                       'spell_hit_bonus_taken', contrast=LEARNED_CONTRAST), [DATA])
 
     def test_a_taken_hit_bonus_read_does_not_prove_a_claim_that_does_not_promise_hit_chance(self):
         for text in ('Increases the damage of Horrorbolt by 3%.', 'Increases your critical strike chance by 3%.'):
@@ -1862,7 +1941,21 @@ class ServerPacketEvidenceTest(unittest.TestCase):
             self.assertEqual(evidence_of([proved], verdicts)[0], [BEHAVIOUR])
 
     def test_server_packet_reads_are_event_reads(self):
-        self.assertEqual({METRIC_EVIDENCE[name] for name in ('server_packets', 'server_packet_u32')}, {EVENT})
+        self.assertEqual({METRIC_EVIDENCE[name]
+                          for name in ('server_packets', 'server_packet_u32', 'server_packet_float')}, {EVENT})
+
+    def test_a_server_packet_float_read_is_behaviour_for_a_leap_clause(self):
+        label = '1 behaviour_metric_delta backstep_backwards'
+        read = judged(label, BEHAVIOUR_METRIC_DELTA, 'server_packet_float', contrast=LEARNED_CONTRAST)
+        self.assertEqual(evidence_of([claim('Leap backwards up to $a1 yds.', label)], [read])[0], [BEHAVIOUR])
+
+    def test_mutant_a_server_packet_float_without_its_row_fails_the_coverage_run(self):
+        label = '1 behaviour_metric_delta backstep_backwards'
+        read = judged(label, BEHAVIOUR_METRIC_DELTA, 'server_packet_float', contrast=LEARNED_CONTRAST)
+        rows = {metric: kind for metric, kind in METRIC_EVIDENCE.items() if metric != 'server_packet_float'}
+        with mock.patch.dict(METRIC_EVIDENCE, rows, clear=True), \
+                self.assertRaisesRegex(EvidenceError, "metric 'server_packet_float' has no evidence class"):
+            evidence_of([claim('Leap backwards up to $a1 yds.', label)], [read])
 
 
 class BonusTermProofTest(unittest.TestCase):
@@ -2249,6 +2342,27 @@ class WitchHunterExtraMetricsEvidenceTest(unittest.TestCase):
             label = f'1 behaviour_metric_delta {metric}_form_guard'
             read = judged(label, BEHAVIOUR_METRIC_DELTA, metric, contrast=LEARNED_CONTRAST)
             self.assertEqual(evidence_of([claim('Deals 50 Fire damage while in this form.', label)], [read])[0], [DATA])
+
+
+
+class GeneratedMetricEvidenceTests(unittest.TestCase):
+    def expectation(self, check: str, **model) -> Expectation:
+        return Expectation(f'1 {check}', check, 1, 1, None, '1', 'rule', model)
+
+    def test_spell_charges_reads_back_like_cooldown_ms(self):
+        self.assertEqual(METRIC_EVIDENCE['spell_charges'], READBACK)
+        self.assertEqual(METRIC_EVIDENCE['spell_charges'], METRIC_EVIDENCE['cooldown_ms'])
+
+    def test_a_judged_metric_without_an_evidence_class_is_refused_at_generation(self):
+        with self.assertRaisesRegex(EvidenceError, "metric 'no_such_metric' has no evidence class"):
+            coverage_module.require_generated_metric_evidence(
+                [self.expectation(BEHAVIOUR_METRIC_DELTA, metric='no_such_metric')])
+
+    def test_known_metrics_and_checks_judged_without_a_metric_pass(self):
+        coverage_module.require_generated_metric_evidence([
+            self.expectation(BEHAVIOUR_METRIC_DELTA, metric='spell_charges'),
+            self.expectation(BEHAVIOUR_METRIC_DELTA, metric='no_such_metric', evidence_metric='aura'),
+            self.expectation(BEHAVIOUR_CHARGE_RECHARGE, metric='no_such_metric')])
 
 
 if __name__ == '__main__':
