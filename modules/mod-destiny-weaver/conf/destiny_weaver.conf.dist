@@ -76,32 +76,9 @@ DestinyWeaver.Scaling.WorldMaps = "0 1"
 
 DestinyWeaver.Scaling.DungeonIds = "1 2 4 6 8 10 12 14 16 18 20 22 24 26 28 30 32 34 36 38 40 44 51 54 163 164 165 272 273 274 276 601 402 401 45"
 
-# With mod-coa-content-scaling on, a normal Classic dungeon keeps the level differences between its
-# creatures: every creature shifts by the same amount, measured from the finder's target level.
-# Below the target level the creatures come down with the character. Above it they rise with the
-# character when DestinyWeaver.Scaling.DungeonLift is on, and keep their authored level when it is off.
-# The player cap does not cap creature levels: a level-61 boss remains level 61 for a level-60 viewer.
-
-#    DestinyWeaver.Scaling.DungeonLift
-#        Description: Whether a Dungeon Finder group above a Classic dungeon's target level meets its
-#                     creatures lifted. 0 keeps the authored levels for such a character: the
-#                     Deadmines (target 15, creatures 17-21) stays 17-21 for a level 30 character.
-#        Default:     1 - (Enabled)
-#                     0 - (Disabled)
-#        Reloadable:  yes (.reload config)
-
-DestinyWeaver.Scaling.DungeonLift = 1
-
-#    DestinyWeaver.Scaling.DungeonLift.Offset
-#        Description: How many levels behind the character the lift stays. A creature rises by the
-#                     character's level minus the dungeon's target level minus this offset, never
-#                     below its authored level. With 2, a level 30 character in the Deadmines meets
-#                     the level 17 trash at 30 and a level 21 boss at 34. With 0 they stand as far
-#                     above the character as they do above a character at the target level (32 and 36).
-#        Default:     2
-#        Reloadable:  yes (.reload config)
-
-DestinyWeaver.Scaling.DungeonLift.Offset = 2
+# With content scaling active, a normal Classic dungeon's creatures still follow the character's level inside the
+# band: each keeps its difference from the dungeon's typical creature level, at most 2 below the character and
+# 3 above, so bosses stay above trash.
 
 #    DestinyWeaver.Scaling.DungeonBands
 #        Description: Bands that replace the LFGDungeons.dbc band of a dungeon finder entry, as
